@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Pitchline
 
-## Getting Started
+Pitchline is a timing-belt calculator and pulley generator for FTC and FRC teams. It solves center distance, matches a belt to a target center, shows both pulleys with the wrapped belt, and exports a solid.
 
-First, run the development server:
+Standards:
+
+| Standard | Pitch | Outside diameter | Tooth |
+| --- | --- | --- | --- |
+| GT2 2 mm | 2 mm | `PD − 0.508 mm` | 1.11 mm belt-tooth circle, 0.75 mm deep, 0.30 mm tip round |
+| GT2 3 mm | 3 mm | `PD − 0.762 mm` | REV circular pocket, 1.17 mm radius, 1.14 mm deep. Flange is `PD + 4 mm` |
+| HTD 5M | 5 mm | `PD − 1.143 mm` | 3.05 mm opening, 2.06 mm deep, 0.86 mm root diameter |
+
+`PD = teeth × pitch / π`. Any tooth count from 8 to 120 uses the same formulas. Bores include round shafts, REV 5 mm hex, ½ inch hex, MAXHex, and an 8 mm REX.
+
+## Run it
+
+Node.js 20 or newer.
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Check the geometry without starting the site:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npx tsx scripts/self-check.ts
+```
 
-## Learn More
+## Production
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run build
+npm start
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The server listens on port 3000. Set `PORT` to change it.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+STEP and STL export run OpenCASCADE on the server. The first export after a process starts loads a 50 MB WebAssembly file and can take about a minute. Later exports are faster. The STEP file is AP214, in millimetres, with the shaft on Z.
 
-## Deploy on Vercel
+Host this as a long-running Node process. The OpenCASCADE file is too large for a small serverless function, so a Vercel Hobby deploy will not export CAD reliably. Docker is the portable setup:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+docker build -t pitchline .
+docker run --rm -p 3000:3000 pitchline
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Give the container at least 1 GB of RAM.
+
+## What a team edits
+
+- Belt and pulley catalogs live in `src/lib/cad-math/standards.ts`.
+- Tooth shapes live in `src/lib/cad-math/profile.ts`.
+- Center-distance math lives in `src/lib/cad-math/belt.ts`.
+- STEP and STL writing lives in `src/lib/exporters/occt-solid.ts` and is called by `POST /api/cad`.
+
+A downloaded pulley is a starting solid. Check the tooth fit on a printed or machined part before it goes on a robot.

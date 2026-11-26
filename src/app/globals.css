@@ -1,26 +1,73 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  --canvas: #09090b;
+  --surface: #141416;
+  --foreground: #eae4d9;
+  --muted: #8c8880;
+  --accent: #7a1d2e;
+  --accent-hover: #9e2a3f;
+  --line: #222225;
+  --danger: #9e2a3f;
+  --radius: 2px;
 }
 
 @theme inline {
-  --color-background: var(--background);
+  --color-canvas: var(--canvas);
+  --color-background: var(--canvas);
+  --color-surface: var(--surface);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-primary: var(--foreground);
+  --color-primary-foreground: var(--canvas);
+  --color-muted: var(--surface);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-border: var(--line);
+  --color-line: var(--line);
+  --color-input: var(--canvas);
+  --color-ring: var(--accent);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2826 transparent;
+}
+
+html,
+body {
+  background: var(--canvas);
+  color: var(--foreground);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  min-height: 100%;
+}
+
+select,
+input,
+button {
+  border-radius: 2px;
+}
+
+select {
+  color-scheme: dark;
+}
+
+.katex {
+  color: #eae4d9;
+  font-size: 0.92rem;
+}
+
+::selection {
+  background: rgba(122, 29, 46, 0.55);
+  color: #eae4d9;
 }
