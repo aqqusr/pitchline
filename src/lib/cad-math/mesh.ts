@@ -1,5 +1,6 @@
 import earcut from "earcut";
 import { circlePoints, signedArea } from "./belt";
+import { beltLoopProfile } from "./belt-loop";
 import { boreOutline, toothOutline } from "./profile";
 import type { MeshData, PitchStandard, PulleyConfig, Vec2 } from "./types";
 
@@ -191,100 +192,33 @@ export function buildPulleyMesh(
   return { mesh: mergeMeshes(parts), outer, bore: bored ? bore : [], bored };
 }
 
-export interface BeltRibbon {
-  positions: Float32Array;
-  indices: Uint32Array;
-}
-
-function sampleArc(
-  centerX: number,
-  radius: number,
-  start: number,
-  end: number,
-  segments: number,
-): Vec2[] {
-  const points: Vec2[] = [];
-  for (let index = 0; index <= segments; index += 1) {
-    const angle = start + ((end - start) * index) / segments;
-    points.push({
-      x: centerX + radius * Math.cos(angle),
-      y: radius * Math.sin(angle),
-    });
-  }
-  return points;
-}
+const EMPTY_MESH: MeshData = { positions: new Float32Array(), indices: new Uint32Array() };
 
 /**
- * Closed belt band. The inner surface is tangent to both outside diameters;
- * the band thickness is the belt backing standing above that surface.
- * Shaft axis is Z, matching the pulley meshes.
+ * Closed toothed belt at the solved center. Lands follow the outside diameters,
+ * teeth point at the pulleys, and the backing is the outer face. Preview lifts
+ * the loop a few hundredths of a millimetre so it does not z-fight the pulleys.
  */
-export function buildBeltRibbon(
+export function buildBeltMesh(
+  standard: PitchStandard,
+  z1: number,
+  z2: number,
   centerMm: number,
-  outside1: number,
-  outside2: number,
-  thickness: number,
+  teeth: number,
   z0: number,
   width: number,
-): BeltRibbon {
-  const span = centerMm;
-  if (!(span > Math.abs(outside2 - outside1) + 0.2)) {
-    return { positions: new Float32Array(), indices: new Uint32Array() };
-  }
-  const alpha = Math.asin((outside2 - outside1) / span);
-  const upper = Math.PI / 2 + alpha;
-  const lower = -Math.PI / 2 - alpha;
-  const leftStart = upper;
-  const leftEnd = lower + Math.PI * 2;
-  const rightStart = lower < upper ? lower : lower - Math.PI * 2;
-  const rightEnd = upper;
-  const leftSegments = Math.max(24, Math.ceil((Math.abs(leftEnd - leftStart) * 180) / Math.PI / 4));
-  const rightSegments = Math.max(24, Math.ceil((Math.abs(rightEnd - rightStart) * 180) / Math.PI / 4));
-  const c1 = -span / 2;
-  const c2 = span / 2;
-
-  const inner = [
-    ...sampleArc(c1, outside1, leftStart, leftEnd, leftSegments).slice(0, -1),
-    ...sampleArc(c2, outside2, rightStart, rightEnd, rightSegments).slice(0, -1),
-  ];
-  const outer = [
-    ...sampleArc(c1, outside1 + thickness, leftStart, leftEnd, leftSegments).slice(0, -1),
-    ...sampleArc(c2, outside2 + thickness, rightStart, rightEnd, rightSegments).slice(0, -1),
-  ];
-
-  const count = inner.length;
-  const positions = new Float32Array(count * 4 * 3);
-  const indices: number[] = [];
-  const z1 = z0 + width;
-
-  for (let index = 0; index < count; index += 1) {
-    const base = index * 12;
-    const innerPoint = inner[index];
-    const outerPoint = outer[index];
-    positions.set(
-      [
-        innerPoint.x, innerPoint.y, z0,
-        outerPoint.x, outerPoint.y, z0,
-        outerPoint.x, outerPoint.y, z1,
-        innerPoint.x, innerPoint.y, z1,
-      ],
-      base,
-    );
-  }
-
-  const quad = (a: number, b: number, c: number, d: number) => {
-    indices.push(a, b, c, a, c, d);
-  };
-
-  for (let index = 0; index < count; index += 1) {
-    const next = (index + 1) % count;
-    const a = index * 4;
-    const b = next * 4;
-    quad(a, b, b + 1, a + 1);
-    quad(a + 1, b + 1, b + 2, a + 2);
-    quad(a + 2, b + 2, b + 3, a + 3);
-    quad(a + 3, b + 3, b, a);
-  }
-
-  return { positions, indices: Uint32Array.from(indices) };
+  quality: "preview" | "export",
+): MeshData {
+  if (!(width > 0) || !Number.isFinite(centerMm)) return EMPTY_MESH;
+  const loop = beltLoopProfile(
+    standard,
+    z1,
+    z2,
+    centerMm,
+    teeth,
+    quality,
+    quality === "preview" ? 0.06 : 0,
+  );
+  if (!loop) return EMPTY_MESH;
+  return extrudeSolid(loop.outer, loop.inner, z0, z0 + width);
 }

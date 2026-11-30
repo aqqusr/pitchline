@@ -4,7 +4,7 @@ import { Grid, Line, OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import * as THREE from "three";
-import { buildBeltRibbon, buildPulleyMesh } from "@/lib/cad-math/mesh";
+import { buildBeltMesh, buildPulleyMesh } from "@/lib/cad-math/mesh";
 import type { PitchStandard, PulleyConfig, PulleyGeometry } from "@/lib/cad-math/types";
 
 function useGeometry(positions: Float32Array, indices: Uint32Array) {
@@ -76,30 +76,43 @@ function PulleyBody({
   );
 }
 
-function BeltBand({
+function BeltBody({
+  standard,
+  z1,
+  z2,
   centerMm,
-  outside1,
-  outside2,
-  thickness,
+  teeth,
   z0,
   width,
+  wireframe,
 }: {
+  standard: PitchStandard;
+  z1: number;
+  z2: number;
   centerMm: number;
-  outside1: number;
-  outside2: number;
-  thickness: number;
+  teeth: number;
   z0: number;
   width: number;
+  wireframe: boolean;
 }) {
-  const ribbon = useMemo(
-    () => buildBeltRibbon(centerMm, outside1, outside2, thickness, z0, width),
-    [centerMm, outside1, outside2, thickness, z0, width],
+  const built = useMemo(
+    () => buildBeltMesh(standard, z1, z2, centerMm, teeth, z0, width, "preview"),
+    [standard, z1, z2, centerMm, teeth, z0, width],
   );
-  const geometry = useGeometry(ribbon.positions, ribbon.indices);
-  if (ribbon.positions.length === 0) return null;
+  const geometry = useGeometry(built.positions, built.indices);
+  if (built.positions.length === 0) return null;
   return (
     <mesh geometry={geometry}>
-      <meshStandardMaterial color="#A89B8C" roughness={0.78} metalness={0.06} side={THREE.DoubleSide} />
+      <meshStandardMaterial
+        color="#A89B8C"
+        roughness={0.82}
+        metalness={0.04}
+        flatShading
+        wireframe={wireframe}
+        polygonOffset
+        polygonOffsetFactor={1}
+        polygonOffsetUnits={1}
+      />
     </mesh>
   );
 }
@@ -115,6 +128,8 @@ export function PulleyViewport({
   wireframe,
   showPitch,
   resetNonce,
+  beltTeeth,
+  beltWidthMm,
 }: {
   standard: PitchStandard;
   pulley1: PulleyConfig;
@@ -126,12 +141,13 @@ export function PulleyViewport({
   wireframe: boolean;
   showPitch: boolean;
   resetNonce: number;
+  beltTeeth: number;
+  beltWidthMm: number;
 }) {
   const span = valid
     ? centerMm + geometry1.outsideRadiusMm + geometry2.outsideRadiusMm + 30
     : 180;
-  const beltWidth = Math.min(pulley1.faceWidthMm, standard.beltWidthMm);
-  const beltZ = (pulley1.faceWidthMm - beltWidth) / 2;
+  const beltZ = (pulley1.faceWidthMm - beltWidthMm) / 2;
   const lift =
     (pulley1.flange === "double" || pulley2.flange === "double"
       ? Math.max(pulley1.flangeThicknessMm, pulley2.flangeThicknessMm)
@@ -188,13 +204,15 @@ export function PulleyViewport({
               wireframe={wireframe}
               showPitch={showPitch}
             />
-            <BeltBand
+            <BeltBody
+              standard={standard}
+              z1={pulley1.teeth}
+              z2={pulley2.teeth}
               centerMm={centerMm}
-              outside1={geometry1.outsideRadiusMm}
-              outside2={geometry2.outsideRadiusMm}
-              thickness={standard.backingMm}
+              teeth={beltTeeth}
               z0={beltZ}
-              width={beltWidth}
+              width={beltWidthMm}
+              wireframe={wireframe}
             />
           </>
         ) : null}

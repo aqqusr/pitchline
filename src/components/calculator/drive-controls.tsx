@@ -1,5 +1,6 @@
 "use client";
 
+import { DraftNumber } from "@/components/calculator/draft-number";
 import { PulleyFields } from "@/components/calculator/pulley-fields";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,10 +35,13 @@ export function DriveControls({
   flange2,
   onFlange1,
   onFlange2,
-  beltTeeth,
+  beltLengthMm,
+  onBeltLength,
   onBeltTeeth,
   targetCenterMm,
   onTarget,
+  beltWidthMm,
+  onBeltWidth,
   faceWidthMm,
   onFace,
   clearanceMm,
@@ -64,10 +68,13 @@ export function DriveControls({
   flange2: FlangeMode;
   onFlange1: (flange: FlangeMode) => void;
   onFlange2: (flange: FlangeMode) => void;
-  beltTeeth: number;
+  beltLengthMm: number;
+  onBeltLength: (lengthMm: number) => void;
   onBeltTeeth: (teeth: number) => void;
   targetCenterMm: number;
   onTarget: (center: number) => void;
+  beltWidthMm: number;
+  onBeltWidth: (width: number) => void;
   faceWidthMm: number;
   onFace: (width: number) => void;
   clearanceMm: number;
@@ -78,7 +85,8 @@ export function DriveControls({
   onFlangeExtension: (extension: number) => void;
 }) {
   const belts = beltsFor(standardId);
-  const beltKnown = belts.some((belt) => belt.teeth === beltTeeth);
+  const lengthTeeth = Math.round(beltLengthMm / standard.pitchMm);
+  const beltKnown = belts.some((belt) => belt.teeth === lengthTeeth);
   const boreDetail = BORE_PROFILES.find((bore) => bore.id === bore1)?.detail;
 
   return (
@@ -86,8 +94,8 @@ export function DriveControls({
       <p className="text-[10px] tracking-[0.22em] text-muted-foreground uppercase">Pitch configuration</p>
       <Tabs value={mode} onValueChange={(value) => onMode(value as CalculatorMode)}>
         <TabsList>
-          <TabsTrigger value="center">Center distance</TabsTrigger>
-          <TabsTrigger value="matcher">Belt matcher</TabsTrigger>
+          <TabsTrigger value="from-center">Center distance</TabsTrigger>
+          <TabsTrigger value="from-length">Belt length</TabsTrigger>
         </TabsList>
       </Tabs>
 
@@ -146,45 +154,15 @@ export function DriveControls({
 
       <Separator />
 
-      {mode === "center" ? (
-        <div className="space-y-2">
-          <Label>Belt</Label>
-          <select
-            value={beltKnown ? String(beltTeeth) : "custom"}
-            onChange={(event) => {
-              if (event.target.value !== "custom") onBeltTeeth(Number(event.target.value));
-            }}
-            className="h-8 w-full rounded-[2px] border border-line bg-canvas px-2 font-mono text-xs text-primary outline-none focus:border-accent"
-          >
-            {belts.map((belt) => (
-              <option key={belt.teeth} value={belt.teeth}>
-                {belt.teeth}T · {belt.lengthMm} mm · {belt.source}
-                {belt.sku ? ` · ${belt.sku}` : ""}
-              </option>
-            ))}
-            {!beltKnown ? <option value="custom">Custom {beltTeeth}T</option> : null}
-          </select>
-          <label className="block space-y-1">
-            <Label>Custom tooth count</Label>
-            <Input
-              type="number"
-              min={20}
-              max={500}
-              value={beltTeeth}
-              onChange={(event) => onBeltTeeth(Number(event.target.value))}
-            />
-          </label>
-        </div>
-      ) : (
+      {mode === "from-center" ? (
         <label className="block space-y-1">
-          <Label>Target center</Label>
-          <Input
-            type="number"
+          <Label>Center distance</Label>
+          <DraftNumber
             min={10}
             max={800}
             step={0.1}
             value={targetCenterMm}
-            onChange={(event) => onTarget(Number(event.target.value))}
+            onCommit={onTarget}
           />
           <Slider
             min={30}
@@ -193,8 +171,70 @@ export function DriveControls({
             value={[targetCenterMm]}
             onValueChange={([value]) => onTarget(value)}
           />
+          <p className="text-[11px] text-muted-foreground">
+            Pulley teeth stay as entered. The belt length is the result.
+          </p>
         </label>
+      ) : (
+        <div className="space-y-2">
+          <label className="block space-y-1">
+            <Label>Belt length</Label>
+            <DraftNumber
+              min={40}
+              max={2500}
+              step={standard.pitchMm}
+              value={beltLengthMm}
+              onCommit={onBeltLength}
+            />
+            <Slider
+              min={Math.round(60 / standard.pitchMm) * standard.pitchMm}
+              max={Math.round(1200 / standard.pitchMm) * standard.pitchMm}
+              step={standard.pitchMm}
+              value={[beltLengthMm]}
+              onValueChange={([value]) => onBeltLength(value)}
+            />
+          </label>
+          <label className="block space-y-1">
+            <Label>Or stock belt</Label>
+            <select
+              value={beltKnown ? String(lengthTeeth) : "custom"}
+              onChange={(event) => {
+                if (event.target.value !== "custom") onBeltTeeth(Number(event.target.value));
+              }}
+              className="h-8 w-full rounded-[2px] border border-line bg-canvas px-2 font-mono text-xs text-primary outline-none focus:border-accent"
+            >
+              {belts.map((belt) => (
+                <option key={belt.teeth} value={belt.teeth}>
+                  {belt.teeth}T · {belt.lengthMm} mm · {belt.source}
+                  {belt.sku ? ` · ${belt.sku}` : ""}
+                </option>
+              ))}
+              {!beltKnown ? <option value="custom">Custom {lengthTeeth}T</option> : null}
+            </select>
+          </label>
+          <p className="text-[11px] text-muted-foreground">
+            Length snaps to a whole {standard.pitchMm} mm pitch. Center distance is the result.
+          </p>
+        </div>
       )}
+
+      <label className="block space-y-1">
+        <span className="flex items-baseline justify-between">
+          <Label>Belt width</Label>
+          <span className="font-mono text-[12px] text-primary">{beltWidthMm.toFixed(1)} mm</span>
+        </span>
+        <DraftNumber min={3} max={30} step={0.1} value={beltWidthMm} onCommit={onBeltWidth} />
+        <Slider
+          min={3}
+          max={30}
+          step={0.5}
+          value={[Math.min(30, Math.max(3, beltWidthMm))]}
+          onValueChange={([value]) => onBeltWidth(value)}
+        />
+        <p className="text-[11px] text-muted-foreground">
+          Width of the belt loop. {standard.name} catalog belts are {standard.beltWidthMm} mm. Face width is the pulley.
+        </p>
+      </label>
 
       <label className="block space-y-2">
         <span className="flex items-baseline justify-between">
@@ -209,7 +249,7 @@ export function DriveControls({
           onValueChange={([value]) => onFace(value)}
         />
         <p className="text-[11px] text-muted-foreground">
-          {standard.name} catalog belts are {standard.beltWidthMm} mm wide. Keep the face at least that wide.
+          {standard.name} pulleys. Keep the face at least as wide as the belt.
         </p>
       </label>
 

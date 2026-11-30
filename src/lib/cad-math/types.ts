@@ -17,7 +17,8 @@ export type BoreId =
 
 export type BoreKind = "round" | "hex" | "clipped-hex";
 
-export type CalculatorMode = "center" | "matcher";
+/** from-center solves the belt. from-length solves the center. They are inverses. */
+export type CalculatorMode = "from-center" | "from-length";
 
 export type WarningLevel = "info" | "warn" | "danger";
 

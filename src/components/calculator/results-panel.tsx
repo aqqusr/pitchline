@@ -5,7 +5,8 @@ import { Formula } from "@/components/calculator/formula-block";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import type { BeltMatch, DriveAnalysis, PitchStandard } from "@/lib/cad-math/types";
+import type { GeneratedBelt } from "@/lib/cad-math/belt";
+import type { BeltMatch, CalculatorMode, DriveAnalysis, PitchStandard } from "@/lib/cad-math/types";
 import { cn, formatMm, formatSignedMm } from "@/lib/utils";
 
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
@@ -24,6 +25,7 @@ export function ResultsPanel({
   drive,
   standard,
   mode,
+  generated,
   targetCenterMm,
   matches,
   selectedTeeth,
@@ -37,10 +39,14 @@ export function ResultsPanel({
   onExportPlate,
   exportTarget,
   onExportTarget,
+  beltWidthMm,
+  onExportBeltStl,
+  onExportBeltStep,
 }: {
   drive: DriveAnalysis;
   standard: PitchStandard;
-  mode: "center" | "matcher";
+  mode: CalculatorMode;
+  generated: GeneratedBelt;
   targetCenterMm: number;
   matches: BeltMatch[];
   selectedTeeth: number | null;
@@ -54,10 +60,15 @@ export function ResultsPanel({
   onExportPlate: () => void;
   exportTarget: 1 | 2;
   onExportTarget: (pulley: 1 | 2) => void;
+  beltWidthMm: number;
+  onExportBeltStl: () => void;
+  onExportBeltStep: () => void;
 }) {
   const selected = matches.find((match) => match.teeth === selectedTeeth) ?? matches[0];
-  const copyCenter = () => {
-    if (drive.valid) void navigator.clipboard.writeText(drive.centerMm.toFixed(3));
+  const solvingBelt = mode === "from-center";
+  const headline = solvingBelt ? drive.beltLengthMm : drive.centerMm;
+  const copyHeadline = () => {
+    if (Number.isFinite(headline)) void navigator.clipboard.writeText(headline.toFixed(3));
   };
   const alpha = (Math.abs(drive.alphaRad) * 180) / Math.PI;
   const quadDelta = Math.abs(drive.centerMm - drive.quadraticCenterMm);
@@ -66,17 +77,32 @@ export function ResultsPanel({
     <div className="space-y-5">
       <div>
         <div className="text-[10px] tracking-[0.22em] text-muted-foreground uppercase">
-          Center distance
+          {solvingBelt ? "Belt length" : "Center distance"}
         </div>
         <div className="mt-1 flex items-end justify-between gap-2 border-b border-line pb-3">
           <div className="font-mono text-[2rem] leading-none tracking-tight text-primary">
-            {drive.valid ? formatMm(drive.centerMm) : "—"}
+            {Number.isFinite(headline) ? formatMm(headline) : "—"}
             <span className="ml-1.5 text-sm text-muted-foreground">mm</span>
           </div>
-          <Button variant="outline" size="icon" onClick={copyCenter} aria-label="Copy center distance">
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={copyHeadline}
+            aria-label={solvingBelt ? "Copy belt length" : "Copy center distance"}
+          >
             <Copy className="size-3.5" />
           </Button>
         </div>
+        <p className="mt-2 font-mono text-[12px] text-primary">
+          {drive.beltTeeth}T · {formatMm(solvingBelt ? drive.centerMm : drive.beltLengthMm)} mm{" "}
+          {solvingBelt ? "center" : "pitch length"}
+        </p>
+        {solvingBelt && Number.isFinite(generated.idealLengthMm) ? (
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Exact pitch length at {formatMm(targetCenterMm, 2)} mm is {formatMm(generated.idealLengthMm)} mm.
+            Nearest loop is {generated.teeth}T.
+          </p>
+        ) : null}
         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
           <span className="font-mono text-primary">{drive.ratioLabel}</span> tooth ratio · pulley 2 at{" "}
           <span className="font-mono text-primary">{drive.speedRatio.toFixed(3)}×</span> pulley 1
@@ -91,7 +117,7 @@ export function ResultsPanel({
         ) : null}
       </div>
 
-      {mode === "matcher" && selected ? (
+      {mode === "from-center" && selected ? (
         <div className="border-l-2 border-accent px-2.5 py-1.5 text-xs text-primary">
           <span className="font-mono">{selected.teeth}T</span> at{" "}
           <span className="font-mono">{formatMm(targetCenterMm, 2)} mm</span> is{" "}
@@ -125,7 +151,7 @@ export function ResultsPanel({
         </div>
       ))}
 
-      {mode === "matcher" ? (
+      {mode === "from-center" ? (
         <div className="space-y-1.5">
           <div className="text-[10px] tracking-[0.18em] text-muted-foreground uppercase">
             Nearest belts
@@ -234,6 +260,18 @@ export function ResultsPanel({
             <Ruler className="size-3.5" /> Plate DXF
           </Button>
         </div>
+        <div className="grid grid-cols-2 gap-1">
+          <Button variant="outline" onClick={onExportBeltStl} disabled={!drive.valid}>
+            <Download className="size-3.5" /> Belt STL
+          </Button>
+          <Button variant="outline" onClick={onExportBeltStep} disabled={!drive.valid}>
+            <Download className="size-3.5" /> Belt STEP
+          </Button>
+        </div>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          The belt solid is the closed loop at the solved center: {drive.beltTeeth} teeth ×{" "}
+          {standard.pitchMm} mm, tooth profile inside, {beltWidthMm.toFixed(1)} mm wide along Z.
+        </p>
         <label className="block space-y-1">
           <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
             Plate hole diameter

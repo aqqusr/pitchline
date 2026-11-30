@@ -1,4 +1,4 @@
-import { buildCadExport } from "@/lib/exporters/occt-solid";
+import { buildBeltCadExport, buildCadExport, type CadExport } from "@/lib/exporters/occt-solid";
 import { standardById } from "@/lib/cad-math/standards";
 import type { PitchStandardId, PulleyConfig } from "@/lib/cad-math/types";
 
@@ -11,26 +11,45 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       format?: string;
       name?: string;
+      part?: string;
       standardId?: PitchStandardId;
       config?: Partial<PulleyConfig>;
+      belt?: { z1?: number; z2?: number; teeth?: number; widthMm?: number };
     };
     const standardId =
       body.standardId === "htd-5m" || body.standardId === "gt2-2mm" || body.standardId === "gt2-3mm"
         ? body.standardId
         : "gt2-3mm";
     const standard = standardById(standardId);
-    const raw = body.config ?? {};
-    const config: PulleyConfig = {
-      teeth: Math.round(finite(raw.teeth, 24)),
-      boreId: raw.boreId ?? "rev-hex-5",
-      clearanceMm: finite(raw.clearanceMm, 0.1),
-      flange: raw.flange === "single" || raw.flange === "double" ? raw.flange : "none",
-      flangeThicknessMm: finite(raw.flangeThicknessMm, 1.5),
-      flangeExtensionMm: finite(raw.flangeExtensionMm, standard.flangeExtensionMm),
-      faceWidthMm: finite(raw.faceWidthMm, standard.defaultFaceWidthMm),
-    };
     const name = (body.name ?? "pulley").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 48);
-    const cad = await buildCadExport(config, standard, name);
+    let cad: CadExport;
+    if (body.part === "belt") {
+      const belt = body.belt ?? {};
+      const round = (value: unknown, min: number, max: number, fallback: number) => {
+        const number = Math.round(finite(value, fallback));
+        return Math.min(max, Math.max(min, number));
+      };
+      cad = await buildBeltCadExport(
+        standard,
+        round(belt.z1, 8, 120, 20),
+        round(belt.z2, 8, 120, 20),
+        round(belt.teeth, 20, 500, 60),
+        Math.min(30, Math.max(3, finite(belt.widthMm, standard.beltWidthMm))),
+        name,
+      );
+    } else {
+      const raw = body.config ?? {};
+      const config: PulleyConfig = {
+        teeth: Math.round(finite(raw.teeth, 24)),
+        boreId: raw.boreId ?? "rev-hex-5",
+        clearanceMm: finite(raw.clearanceMm, 0.1),
+        flange: raw.flange === "single" || raw.flange === "double" ? raw.flange : "none",
+        flangeThicknessMm: finite(raw.flangeThicknessMm, 1.5),
+        flangeExtensionMm: finite(raw.flangeExtensionMm, standard.flangeExtensionMm),
+        faceWidthMm: finite(raw.faceWidthMm, standard.defaultFaceWidthMm),
+      };
+      cad = await buildCadExport(config, standard, name);
+    }
     const wantStep = body.format !== "stl";
     const bytes = wantStep && cad.step ? cad.step : cad.stl;
     const fallback = wantStep && !cad.step;

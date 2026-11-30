@@ -1,6 +1,6 @@
 "use client";
 
-import { Input } from "@/components/ui/input";
+import { DraftNumber } from "@/components/calculator/draft-number";
 import { Label } from "@/components/ui/label";
 import { BORE_PROFILES, stockFor } from "@/lib/cad-math/standards";
 import type { BoreId, FlangeMode, PitchStandardId } from "@/lib/cad-math/types";
@@ -67,13 +67,7 @@ export function PulleyFields({
       <div className="grid grid-cols-2 gap-3">
         <label className="space-y-1.5">
           <Label>Teeth</Label>
-          <Input
-            type="number"
-            min={8}
-            max={120}
-            value={teeth}
-            onChange={(event) => onTeeth(Number(event.target.value))}
-          />
+          <DraftNumber integer min={8} max={120} step={1} value={teeth} onCommit={onTeeth} />
         </label>
         <label className="space-y-1.5">
           <Label>Bore</Label>

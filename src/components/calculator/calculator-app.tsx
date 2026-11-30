@@ -6,7 +6,7 @@ import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { DriveControls } from "@/components/calculator/drive-controls";
 import { ResultsPanel } from "@/components/calculator/results-panel";
 import { Button } from "@/components/ui/button";
-import { analyzeDrive, matchBelts } from "@/lib/cad-math/belt";
+import { analyzeDrive, generateBeltFromCenter, generateBeltFromLength, matchBelts } from "@/lib/cad-math/belt";
 import { buildPulleyMesh } from "@/lib/cad-math/mesh";
 import { beltsFor, PLATE_HOLES, standardById } from "@/lib/cad-math/standards";
 import type {
@@ -38,17 +38,18 @@ function integer(value: number, min: number, max: number, fallback: number) {
 }
 
 export function CalculatorApp() {
-  const [mode, setMode] = useState<CalculatorMode>("center");
+  const [mode, setMode] = useState<CalculatorMode>("from-center");
   const [standardId, setStandardId] = useState<PitchStandardId>("gt2-3mm");
   const [z1, setZ1] = useState(24);
   const [z2, setZ2] = useState(48);
-  const [beltTeeth, setBeltTeeth] = useState(210);
+  const [beltLengthMm, setBeltLengthMm] = useState(630);
   const [targetCenterMm, setTargetCenterMm] = useState(150);
   const [bore1, setBore1] = useState<BoreId>("rev-hex-5");
   const [bore2, setBore2] = useState<BoreId>("rev-hex-5");
   const [flange1, setFlange1] = useState<FlangeMode>("none");
   const [flange2, setFlange2] = useState<FlangeMode>("single");
   const [faceWidthMm, setFaceWidthMm] = useState(9);
+  const [beltWidthMm, setBeltWidthMm] = useState(9);
   const [clearanceMm, setClearanceMm] = useState(0.1);
   const [flangeThicknessMm, setFlangeThicknessMm] = useState(1.5);
   const [flangeExtensionMm, setFlangeExtensionMm] = useState(2.381);
@@ -64,23 +65,29 @@ export function CalculatorApp() {
   const standard = standardById(standardId);
   const safeZ1 = integer(z1, 8, 120, 24);
   const safeZ2 = integer(z2, 8, 120, 48);
-  const safeBelt = integer(beltTeeth, 20, 500, 120);
+  const safeLength = clamp(Number.isFinite(beltLengthMm) ? beltLengthMm : 630, 40, 2500);
   const safeTarget = clamp(Number.isFinite(targetCenterMm) ? targetCenterMm : 150, 10, 800);
   const safeFace = clamp(faceWidthMm, 4, 30);
+  const safeBelt = clamp(beltWidthMm, 3, 30);
   const safeClearance = clamp(clearanceMm, 0, 0.4);
   const safeFlangeT = clamp(flangeThicknessMm, 0.6, 5);
   const safeFlangeE = clamp(flangeExtensionMm, 0.4, 8);
 
+  const generated = useMemo(
+    () =>
+      mode === "from-center"
+        ? generateBeltFromCenter(standard, safeZ1, safeZ2, safeTarget)
+        : generateBeltFromLength(standard, safeZ1, safeZ2, safeLength),
+    [mode, standard, safeZ1, safeZ2, safeTarget, safeLength],
+  );
   const matches = useMemo(
     () => matchBelts(safeTarget, standard, safeZ1, safeZ2, beltsFor(standardId)),
     [safeTarget, standard, safeZ1, safeZ2, standardId],
   );
   const activeBelt =
-    mode === "matcher"
-      ? matches.some((match) => match.teeth === selectedMatch)
-        ? (selectedMatch as number)
-        : (matches[0]?.teeth ?? safeBelt)
-      : safeBelt;
+    mode === "from-center" && matches.some((match) => match.teeth === selectedMatch)
+      ? (selectedMatch as number)
+      : generated.teeth;
 
   const drive = useMemo(
     () =>
@@ -93,8 +100,9 @@ export function CalculatorApp() {
         bore2,
         safeClearance,
         safeFace,
+        safeBelt,
       ),
-    [standard, safeZ1, safeZ2, activeBelt, bore1, bore2, safeClearance, safeFace],
+    [standard, safeZ1, safeZ2, activeBelt, bore1, bore2, safeClearance, safeFace, safeBelt],
   );
 
   const pulley1 = useMemo<PulleyConfig>(
@@ -127,13 +135,15 @@ export function CalculatorApp() {
     const belts = beltsFor(id);
     setStandardId(id);
     setFaceWidthMm(next.defaultFaceWidthMm);
+    setBeltWidthMm(next.beltWidthMm);
     setFlangeExtensionMm(next.flangeExtensionMm);
     setBore1(id === "gt2-3mm" ? "rev-hex-5" : id === "gt2-2mm" ? "round-5" : "hex-half");
     setBore2(id === "gt2-3mm" ? "rev-hex-5" : id === "gt2-2mm" ? "round-5" : "hex-half");
     setHoleDiameterMm(id === "htd-5m" ? 28.575 : 11);
-    if (!belts.some((belt) => belt.teeth === safeBelt)) {
-      setBeltTeeth(id === "gt2-3mm" ? 210 : id === "gt2-2mm" ? 100 : 120);
-    }
+    const fallbackTeeth = id === "gt2-3mm" ? 210 : id === "gt2-2mm" ? 100 : 120;
+    const teeth = belts.some((belt) => belt.teeth === generated.teeth) ? generated.teeth : fallbackTeeth;
+    setBeltLengthMm(teeth * next.pitchMm);
+    setSelectedMatch(null);
   };
 
   const partName = (which: 1 | 2) => {
@@ -145,21 +155,15 @@ export function CalculatorApp() {
   const exportMesh = (which: 1 | 2) =>
     buildPulleyMesh(which === 1 ? pulley1 : pulley2, standard, "export");
 
-  const saveCad = async (which: 1 | 2, format: "step" | "stl") => {
+  const postCad = async (name: string, format: "step" | "stl", payload: Record<string, unknown>) => {
     if (exporting) return;
     setExporting(true);
     setExportError(null);
-    const name = partName(which);
     try {
       const response = await fetch("/api/cad", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          format,
-          name,
-          standardId,
-          config: which === 1 ? pulley1 : pulley2,
-        }),
+        body: JSON.stringify({ format, name, standardId, ...payload }),
       });
       if (!response.ok) {
         throw new Error((await response.text()) || "CAD export failed");
@@ -182,6 +186,25 @@ export function CalculatorApp() {
     } finally {
       setExporting(false);
     }
+  };
+
+  const saveCad = (which: 1 | 2, format: "step" | "stl") => {
+    const name = partName(which);
+    void postCad(name, format, { config: which === 1 ? pulley1 : pulley2 });
+  };
+
+  const saveBelt = (format: "step" | "stl") => {
+    if (!drive.valid) return;
+    const name = `pitchline-${standardId}-belt-${drive.beltTeeth}t`;
+    void postCad(name, format, {
+      part: "belt",
+      belt: {
+        z1: safeZ1,
+        z2: safeZ2,
+        teeth: drive.beltTeeth,
+        widthMm: safeBelt,
+      },
+    });
   };
 
   return (
@@ -212,8 +235,16 @@ export function CalculatorApp() {
             standard={standard}
             z1={safeZ1}
             z2={safeZ2}
-            onZ1={(value) => setZ1(integer(value, 8, 120, safeZ1))}
-            onZ2={(value) => setZ2(integer(value, 8, 120, safeZ2))}
+            onZ1={(value) => {
+              const next = Math.round(value);
+              setZ1(next);
+              if (next !== z1) setSelectedMatch(null);
+            }}
+            onZ2={(value) => {
+              const next = Math.round(value);
+              setZ2(next);
+              if (next !== z2) setSelectedMatch(null);
+            }}
             bore1={bore1}
             bore2={bore2}
             onBore1={setBore1}
@@ -222,10 +253,19 @@ export function CalculatorApp() {
             flange2={flange2}
             onFlange1={setFlange1}
             onFlange2={setFlange2}
-            beltTeeth={safeBelt}
-            onBeltTeeth={(value) => setBeltTeeth(integer(value, 20, 500, safeBelt))}
+            beltLengthMm={safeLength}
+            onBeltLength={setBeltLengthMm}
+            onBeltTeeth={(teeth) => {
+              setBeltLengthMm(teeth * standard.pitchMm);
+              setSelectedMatch(null);
+            }}
             targetCenterMm={safeTarget}
-            onTarget={(value) => setTargetCenterMm(clamp(value, 10, 800))}
+            onTarget={(value) => {
+              setTargetCenterMm(clamp(value, 10, 800));
+              setSelectedMatch(null);
+            }}
+            beltWidthMm={safeBelt}
+            onBeltWidth={setBeltWidthMm}
             faceWidthMm={safeFace}
             onFace={setFaceWidthMm}
             clearanceMm={safeClearance}
@@ -249,10 +289,12 @@ export function CalculatorApp() {
             wireframe={wireframe}
             showPitch={showPitch}
             resetNonce={resetNonce}
+            beltTeeth={drive.beltTeeth}
+            beltWidthMm={safeBelt}
           />
           <div className="pointer-events-none absolute top-4 left-4">
             <div className="font-mono text-[10px] tracking-[0.18em] text-muted-foreground uppercase">
-              {standard.name} · {activeBelt}T · {drive.beltLengthMm.toFixed(0)} mm
+              {standard.name} · {activeBelt}T · {drive.beltLengthMm.toFixed(0)} mm · {safeBelt.toFixed(1)} mm wide
             </div>
             <div className="mt-1 font-mono text-sm text-primary">
               {drive.valid ? `${formatMm(drive.centerMm)} mm` : "No wrap"}
@@ -308,6 +350,7 @@ export function CalculatorApp() {
             drive={drive}
             standard={standard}
             mode={mode}
+            generated={generated}
             targetCenterMm={safeTarget}
             matches={matches}
             selectedTeeth={activeBelt}
@@ -339,6 +382,13 @@ export function CalculatorApp() {
                 `pitchline-plate-c${drive.centerMm.toFixed(2)}.dxf`,
                 "application/dxf",
               );
+            }}
+            beltWidthMm={safeBelt}
+            onExportBeltStl={() => {
+              saveBelt("stl");
+            }}
+            onExportBeltStep={() => {
+              saveBelt("step");
             }}
           />
           <div className="mt-4 border-t border-line pt-3 font-mono text-[10px] leading-relaxed tracking-[0.04em] text-muted-foreground">

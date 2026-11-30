@@ -1,4 +1,5 @@
-import { circlePoints, signedArea } from "@/lib/cad-math/belt";
+import { circlePoints, pulleyGeometry, signedArea, solveCenterDistance } from "@/lib/cad-math/belt";
+import { beltLoopProfile } from "@/lib/cad-math/belt-loop";
 import { boreOutline, toothOutline } from "@/lib/cad-math/profile";
 import type { PitchStandard, PulleyConfig, Vec2 } from "@/lib/cad-math/types";
 import type { OpenCascadeInstance, TopoDS_Shape } from "opencascade.js";
@@ -159,8 +160,13 @@ function readStep(oc: OpenCascadeInstance, bytes: Uint8Array, path: string): Top
   return shape;
 }
 
-function writeStl(oc: OpenCascadeInstance, shape: TopoDS_Shape, path: string): Uint8Array {
-  const mesher = new oc.BRepMesh_IncrementalMesh_2(shape, 0.08, false, 0.4, false);
+function writeStl(
+  oc: OpenCascadeInstance,
+  shape: TopoDS_Shape,
+  path: string,
+  deflection = 0.08,
+): Uint8Array {
+  const mesher = new oc.BRepMesh_IncrementalMesh_2(shape, deflection, false, 0.4, false);
   mesher.delete();
   const writer = new oc.StlAPI_Writer();
   const progress = new oc.Message_ProgressRange_1();
@@ -310,6 +316,66 @@ export async function buildCadExport(
 
   console.info(
     `[pitchline] OCCT ${safe}: ${importedSolids} solid, volume ${importedVolume.toFixed(3)} mm^3, STEP ${step?.byteLength ?? 0} bytes, STL ${triangleCount} triangles`,
+  );
+  return { step, stl, volumeMm3: importedVolume, solids: importedSolids, stepError };
+}
+
+export async function buildBeltCadExport(
+  standard: PitchStandard,
+  z1: number,
+  z2: number,
+  teeth: number,
+  widthMm: number,
+  name: string,
+): Promise<CadExport> {
+  const pulley1 = pulleyGeometry(z1, standard);
+  const pulley2 = pulleyGeometry(z2, standard);
+  const lengthMm = teeth * standard.pitchMm;
+  const centerMm = solveCenterDistance(lengthMm, pulley1.pitchRadiusMm, pulley2.pitchRadiusMm);
+  if (!Number.isFinite(centerMm)) throw new Error("That belt cannot wrap both pulleys");
+  const loop = beltLoopProfile(standard, z1, z2, centerMm, teeth, "export", 0);
+  if (!loop) throw new Error("Belt profile is empty");
+
+  const oc = await kernel();
+  const safe = name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 48) || "belt";
+  const solid = extrude(oc, loop.outer, loop.inner, 0, widthMm);
+  const volume = volumeOf(oc, solid);
+  const solids = solidCount(oc, solid);
+  if (!(volume > 0) || solids < 1) {
+    throw new Error(`OpenCASCADE belt solid is empty (volume ${volume}, solids ${solids})`);
+  }
+
+  let step: Uint8Array | null = null;
+  let stepError: string | null = null;
+  let importedVolume = volume;
+  let importedSolids = solids;
+  try {
+    const written = writeStep(oc, solid, `/${safe}.step`);
+    const stepText = new TextDecoder().decode(written);
+    if (!stepText.includes("MANIFOLD_SOLID_BREP") || !stepText.includes("SI_UNIT(.MILLI.,.METRE.)")) {
+      throw new Error("STEP file is missing a millimetre manifold solid");
+    }
+    const imported = readStep(oc, written, `/${safe}-check.step`);
+    importedVolume = volumeOf(oc, imported);
+    importedSolids = solidCount(oc, imported);
+    if (!(importedVolume > 0) || importedSolids < 1) {
+      throw new Error(
+        `STEP read-back has no solid (volume ${importedVolume}, solids ${importedSolids})`,
+      );
+    }
+    step = written;
+  } catch (error) {
+    stepError = error instanceof Error ? error.message : "STEP export failed";
+    console.error("[pitchline] belt STEP failed, STL remains available", stepError);
+  }
+
+  const stl = writeStl(oc, solid, `/${safe}.stl`, 0.05);
+  const triangleCount = new DataView(stl.buffer, stl.byteOffset, stl.byteLength).getUint32(80, true);
+  if (stl.byteLength !== 84 + triangleCount * 50 || triangleCount < 4) {
+    throw new Error("Binary STL is empty or truncated");
+  }
+  console.info(
+    `[pitchline] OCCT belt ${safe}: ${importedSolids} solid, volume ${importedVolume.toFixed(3)} mm^3, STEP ${step?.byteLength ?? 0} bytes, STL ${triangleCount} triangles`,
   );
   return { step, stl, volumeMm3: importedVolume, solids: importedSolids, stepError };
 }

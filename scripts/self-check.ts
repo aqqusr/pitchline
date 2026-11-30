@@ -1,5 +1,15 @@
-import { analyzeDrive, beltLengthExact, matchBelts, solveCenterDistance } from "../src/lib/cad-math/belt";
-import { buildPulleyMesh } from "../src/lib/cad-math/mesh";
+import {
+  analyzeDrive,
+  beltLengthExact,
+  generateBeltFromCenter,
+  generateBeltFromLength,
+  matchBelts,
+  pulleyGeometry,
+  signedArea,
+  solveCenterDistance,
+} from "../src/lib/cad-math/belt";
+import { beltLoopProfile } from "../src/lib/cad-math/belt-loop";
+import { buildBeltMesh, buildPulleyMesh } from "../src/lib/cad-math/mesh";
 import { clippedHexPoints, toothOutline } from "../src/lib/cad-math/profile";
 import { beltsFor, standardById } from "../src/lib/cad-math/standards";
 import { plateDxf } from "../src/lib/exporters/dxf";
@@ -19,6 +29,16 @@ assert(Math.abs(equal.centerMm - 135) < 1e-6, `equal pulleys C=${equal.centerMm}
 assert(Math.abs(equal.quadraticCenterMm - 135) < 1e-6, "quadratic should be exact when diameters match");
 assert(Math.abs(equal.alphaRad) < 1e-9, "alpha should be 0");
 assert(Math.abs(equal.wrap1Rad - Math.PI) < 1e-9, "wrap should be 180 deg");
+
+for (const standard of [gt2, gt2mm, htd]) {
+  const fromCenter = generateBeltFromCenter(standard, 24, 48, 180);
+  const fromLength = generateBeltFromLength(standard, 24, 48, fromCenter.lengthMm);
+  assert(fromCenter.teeth >= 20, `${standard.id} belt teeth`);
+  assert(Math.abs(fromCenter.lengthMm - fromCenter.teeth * standard.pitchMm) < 1e-9, `${standard.id} pitch length`);
+  assert(Math.abs(fromLength.centerMm - fromCenter.centerMm) < 1e-6, `${standard.id} inverse`);
+}
+const gt2EqualBelt = generateBeltFromCenter(gt2, 30, 30, 135);
+assert(gt2EqualBelt.teeth === 120 && Math.abs(gt2EqualBelt.lengthMm - 360) < 1e-6, "30/30 at 135 mm is a 120T belt");
 
 const roundTripCenters = [40, 75, 120, 180, 260];
 for (const center of roundTripCenters) {
@@ -218,6 +238,48 @@ assert(plate.includes("CIRCLE") && plate.includes("135.000"), "plate dxf");
 const matches = matchBelts(150, gt2, 24, 48, beltsFor("gt2-3mm"));
 assert(matches.length > 0, "matcher should return belts");
 assert(matches.some((match) => match.catalog), "matcher should include catalog belts");
+
+const beltExamples: Array<[typeof gt2mm, number, number, number]> = [
+  [gt2mm, 100, 200, 80],
+  [gt2, 73, 219, 79.5],
+  [htd, 52, 260, 80],
+];
+for (const [standard, teeth, length, center] of beltExamples) {
+  const belt = generateBeltFromCenter(standard, 20, 20, 80);
+  const inverse = generateBeltFromLength(standard, 20, 20, belt.lengthMm);
+  assert(belt.teeth === teeth && Math.abs(belt.lengthMm - length) < 1e-6, `${standard.id} 20/20 belt ${belt.teeth}T ${belt.lengthMm}`);
+  assert(Math.abs(belt.lengthMm - belt.teeth * standard.pitchMm) < 1e-9, `${standard.id} integer pitch`);
+  assert(Math.abs(belt.centerMm - center) < 1e-6, `${standard.id} solved center ${belt.centerMm}`);
+  assert(Math.abs(inverse.centerMm - belt.centerMm) < 1e-6, `${standard.id} length inverse`);
+  const loop = beltLoopProfile(standard, 20, 20, belt.centerMm, belt.teeth, "export", 0);
+  assert(loop !== null && Math.abs(loop.pitchLengthMm - length) < 1e-4, `${standard.id} pitch loop`);
+  if (!loop) continue;
+  assert(signedArea(loop.outer) > signedArea(loop.inner) && signedArea(loop.inner) > 0, `${standard.id} winding`);
+  const geometry = pulleyGeometry(20, standard);
+  let land = 0;
+  let tip = Infinity;
+  for (const point of loop.inner) {
+    const angle = Math.atan2(point.y, point.x + belt.centerMm / 2);
+    if (angle < Math.PI / 2 + 0.25 || angle > Math.PI * 1.5 - 0.25) continue;
+    const radius = Math.hypot(point.x + belt.centerMm / 2, point.y);
+    land = Math.max(land, radius);
+    tip = Math.min(tip, radius);
+  }
+  assert(Math.abs(land - geometry.outsideRadiusMm) < 0.02, `${standard.id} belt land ${land}`);
+  assert(Math.abs(tip - geometry.rootRadiusMm) < 0.02, `${standard.id} belt tip ${tip}`);
+  const mesh = buildBeltMesh(standard, 20, 20, belt.centerMm, belt.teeth, 0, standard.beltWidthMm, "preview");
+  assert(mesh.indices.length > 300 && mesh.indices.length % 3 === 0, `${standard.id} belt mesh`);
+}
+const unequalBelt = generateBeltFromCenter(htd, 16, 40, 120);
+const unequalLoop = beltLoopProfile(htd, 16, 40, unequalBelt.centerMm, unequalBelt.teeth, "preview", 0);
+assert(
+  unequalLoop !== null && Math.abs(unequalLoop.pitchLengthMm - unequalBelt.teeth * htd.pitchMm) < 1e-3,
+  "unequal HTD belt",
+);
+
 console.log(
   `ok  equal C=${equal.centerMm.toFixed(6)}  htd24 OD=${htd24.pulley1.outsideDiameterMm.toFixed(3)}  tris=${built.mesh.indices.length / 3}  best belt=${matches[0].teeth}T Δ=${matches[0].deltaMm.toFixed(3)}`,
+);
+console.log(
+  `belts 20T+20T @ 80 mm: GT2 2 mm ${beltExamples[0][1]}T ${beltExamples[0][2]} mm, GT2 3 mm ${beltExamples[1][1]}T ${beltExamples[1][2]} mm, HTD 5M ${beltExamples[2][1]}T ${beltExamples[2][2]} mm`,
 );

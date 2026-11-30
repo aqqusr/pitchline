@@ -134,6 +134,7 @@ export function analyzeDrive(
   bore2: BoreId,
   clearanceMm: number,
   faceWidthMm: number,
+  beltWidthMm = standard.beltWidthMm,
 ): DriveAnalysis {
   const pulley1 = pulleyGeometry(z1, standard);
   const pulley2 = pulleyGeometry(z2, standard);
@@ -204,10 +205,10 @@ export function analyzeDrive(
     }
   }
 
-  if (faceWidthMm + 0.05 < standard.beltWidthMm) {
+  if (faceWidthMm + 0.05 < beltWidthMm) {
     warnings.push({
       level: "warn",
-      message: `Face width ${faceWidthMm.toFixed(1)} mm is narrower than the ${standard.beltWidthMm.toFixed(0)} mm ${standard.name} belt.`,
+      message: `Face width ${faceWidthMm.toFixed(1)} mm is narrower than the ${beltWidthMm.toFixed(1)} mm ${standard.name} belt.`,
     });
   }
 
@@ -235,6 +236,62 @@ export function analyzeDrive(
   };
 }
 
+export interface GeneratedBelt {
+  teeth: number;
+  /** Closed-loop pitch length, an integer number of pitches. */
+  lengthMm: number;
+  centerMm: number;
+  /** Pitch length before snapping to a whole tooth count. */
+  idealLengthMm: number;
+}
+
+/** Longest loop the length field can describe: 2500 mm at a 2 mm pitch. */
+const MAX_BELT_TEETH = 1250;
+
+function wholeBeltTeeth(lengthMm: number, pitchMm: number): number {
+  if (!Number.isFinite(lengthMm) || lengthMm <= 0) return 20;
+  return Math.min(MAX_BELT_TEETH, Math.max(20, Math.round(lengthMm / pitchMm)));
+}
+
+/** Belt length in, center distance out. Length snaps to a whole number of pitches. */
+export function generateBeltFromLength(
+  standard: PitchStandard,
+  z1: number,
+  z2: number,
+  lengthMm: number,
+): GeneratedBelt {
+  const pulley1 = pulleyGeometry(z1, standard);
+  const pulley2 = pulleyGeometry(z2, standard);
+  const teeth = wholeBeltTeeth(lengthMm, standard.pitchMm);
+  const snapped = teeth * standard.pitchMm;
+  return {
+    teeth,
+    lengthMm: snapped,
+    centerMm: solveCenterDistance(snapped, pulley1.pitchRadiusMm, pulley2.pitchRadiusMm),
+    idealLengthMm: lengthMm,
+  };
+}
+
+/** Center distance in, belt out. The belt is the nearest whole tooth count. */
+export function generateBeltFromCenter(
+  standard: PitchStandard,
+  z1: number,
+  z2: number,
+  centerMm: number,
+): GeneratedBelt {
+  const pulley1 = pulleyGeometry(z1, standard);
+  const pulley2 = pulleyGeometry(z2, standard);
+  const ideal = beltLengthExact(centerMm, pulley1.pitchRadiusMm, pulley2.pitchRadiusMm);
+  const teeth = wholeBeltTeeth(ideal, standard.pitchMm);
+  const lengthMm = teeth * standard.pitchMm;
+  return {
+    teeth,
+    lengthMm,
+    centerMm: solveCenterDistance(lengthMm, pulley1.pitchRadiusMm, pulley2.pitchRadiusMm),
+    idealLengthMm: ideal,
+  };
+}
+
 export function matchBelts(
   targetCenterMm: number,
   standard: PitchStandard,
@@ -255,7 +312,7 @@ export function matchBelts(
   const teeth = new Set<number>();
   const nearest = Math.round(idealTeeth);
   for (let tooth = nearest - 15; tooth <= nearest + 15; tooth += 1) {
-    if (tooth >= 20 && tooth <= 500) teeth.add(tooth);
+    if (tooth >= 20 && tooth <= MAX_BELT_TEETH) teeth.add(tooth);
   }
   for (const belt of catalog) teeth.add(belt.teeth);
 
