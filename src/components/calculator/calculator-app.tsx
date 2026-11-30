@@ -8,7 +8,7 @@ import { ResultsPanel } from "@/components/calculator/results-panel";
 import { Button } from "@/components/ui/button";
 import { analyzeDrive, generateBeltFromCenter, generateBeltFromLength, matchBelts } from "@/lib/cad-math/belt";
 import { buildPulleyMesh } from "@/lib/cad-math/mesh";
-import { beltsFor, PLATE_HOLES, standardById } from "@/lib/cad-math/standards";
+import { beltsFor, standardById } from "@/lib/cad-math/standards";
 import type {
   BoreId,
   CalculatorMode,
@@ -212,16 +212,7 @@ export function CalculatorApp() {
       <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-4 py-2.5">
         <div className="flex items-baseline gap-4">
           <div className="font-mono text-[11px] tracking-[0.28em] text-primary">PITCHLINE</div>
-          <div className="hidden text-[10px] tracking-[0.16em] text-muted-foreground uppercase sm:block">
-            GT2 2 mm · GT2 3 mm · HTD 5M
-          </div>
-        </div>
-        <div className="hidden items-center gap-3 font-mono text-[10px] tracking-[0.16em] text-muted-foreground uppercase md:flex">
-          <span>REV ION</span>
-          <span className="h-3 w-px bg-line" />
-          <span>REV DUO</span>
-          <span className="h-3 w-px bg-line" />
-          <span>FRC HTD</span>
+          <div className="hidden text-[13px] text-muted-foreground sm:block">Pulleys and belts</div>
         </div>
       </header>
 
@@ -293,12 +284,11 @@ export function CalculatorApp() {
             beltWidthMm={safeBelt}
           />
           <div className="pointer-events-none absolute top-4 left-4">
-            <div className="font-mono text-[10px] tracking-[0.18em] text-muted-foreground uppercase">
-              {standard.name} · {activeBelt}T · {drive.beltLengthMm.toFixed(0)} mm · {safeBelt.toFixed(1)} mm wide
+            <div className="font-mono text-[13px] text-primary">
+              {standard.name} · {activeBelt}T · {drive.beltLengthMm.toFixed(0)} mm
             </div>
-            <div className="mt-1 font-mono text-sm text-primary">
-              {drive.valid ? `${formatMm(drive.centerMm)} mm` : "No wrap"}
-              <span className="ml-3 text-muted-foreground">{drive.ratioLabel}</span>
+            <div className="mt-1 font-mono text-[13px] text-muted-foreground">
+              {drive.valid ? `${formatMm(drive.centerMm)} mm center` : "Belt too short"}
             </div>
           </div>
           <div className="absolute top-4 right-4 flex gap-1">
@@ -323,13 +313,11 @@ export function CalculatorApp() {
             </Button>
           </div>
           {!drive.valid ? (
-            <div className="absolute bottom-4 left-4 font-mono text-[11px] tracking-[0.08em] text-accent">
-              Belt shorter than the larger pitch circle
-            </div>
+            <div className="absolute bottom-4 left-4 text-[13px] text-accent">Belt too short</div>
           ) : null}
           {exporting ? (
-            <div className="pointer-events-none absolute bottom-4 right-4 font-mono text-[10px] tracking-[0.18em] text-muted-foreground uppercase">
-              Writing solid
+            <div className="pointer-events-none absolute bottom-4 right-4 text-[13px] text-muted-foreground">
+              Saving
             </div>
           ) : null}
           {exportError ? (
@@ -391,10 +379,6 @@ export function CalculatorApp() {
               saveBelt("step");
             }}
           />
-          <div className="mt-4 border-t border-line pt-3 font-mono text-[10px] leading-relaxed tracking-[0.04em] text-muted-foreground">
-            Plate holes {PLATE_HOLES.map((hole) => hole.diameterMm).join(" · ")} mm. Confirm the belt
-            with your vendor before cutting plates.
-          </div>
         </aside>
       </div>
     </div>

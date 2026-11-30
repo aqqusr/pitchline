@@ -40,7 +40,7 @@ export function PulleyFields({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between border-b border-line pb-2">
-        <h3 className="flex items-center gap-2 text-[10px] tracking-[0.18em] text-muted-foreground uppercase">
+        <h3 className="flex items-center gap-2 text-[13px] text-primary">
           <span className="inline-block size-2" style={{ background: swatch }} />
           {title}
         </h3>
@@ -93,7 +93,7 @@ export function PulleyFields({
               type="button"
               onClick={() => onFlange(item.id)}
               className={cn(
-                "h-7 text-[10px] tracking-[0.12em] uppercase",
+                "h-7 text-[12px]",
                 flange === item.id
                   ? "bg-accent text-[#EAE4D9]"
                   : "text-muted-foreground hover:text-primary",

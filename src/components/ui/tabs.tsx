@@ -11,7 +11,7 @@ function Tabs({ className, ...props }: React.ComponentProps<typeof TabsPrimitive
 function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
-      className={cn("grid h-8 grid-cols-2 border border-line", className)}
+      className={cn("grid h-9 grid-cols-2 border border-line", className)}
       {...props}
     />
   );
@@ -21,7 +21,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        "text-[10px] tracking-[0.14em] text-muted-foreground uppercase transition-colors data-[state=active]:bg-accent data-[state=active]:text-[#EAE4D9]",
+        "text-[13px] text-muted-foreground transition-colors data-[state=active]:bg-accent data-[state=active]:text-[#EAE4D9]",
         className,
       )}
       {...props}

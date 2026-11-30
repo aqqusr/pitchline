@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { beltsFor, BORE_PROFILES } from "@/lib/cad-math/standards";
+import { beltsFor } from "@/lib/cad-math/standards";
 import type {
   BoreId,
   CalculatorMode,
@@ -87,20 +87,18 @@ export function DriveControls({
   const belts = beltsFor(standardId);
   const lengthTeeth = Math.round(beltLengthMm / standard.pitchMm);
   const beltKnown = belts.some((belt) => belt.teeth === lengthTeeth);
-  const boreDetail = BORE_PROFILES.find((bore) => bore.id === bore1)?.detail;
 
   return (
     <div className="space-y-5">
-      <p className="text-[10px] tracking-[0.22em] text-muted-foreground uppercase">Pitch configuration</p>
       <Tabs value={mode} onValueChange={(value) => onMode(value as CalculatorMode)}>
         <TabsList>
-          <TabsTrigger value="from-center">Center distance</TabsTrigger>
-          <TabsTrigger value="from-length">Belt length</TabsTrigger>
+          <TabsTrigger value="from-center">Find belt</TabsTrigger>
+          <TabsTrigger value="from-length">Find center</TabsTrigger>
         </TabsList>
       </Tabs>
 
       <div>
-        <Label>Pitch standard</Label>
+        <Label>Pitch</Label>
         <div className="mt-1.5 grid grid-cols-3 border border-line">
           {(
             [
@@ -118,8 +116,8 @@ export function DriveControls({
                 standardId === id ? "bg-accent text-[#EAE4D9]" : "text-muted-foreground hover:text-primary",
               )}
             >
-              <div className="text-[12px] tracking-wide">{name}</div>
-              <div className={cn("font-mono text-[10px] tracking-[0.08em]", standardId === id ? "text-[#EAE4D9]/75" : "text-muted-foreground")}>
+              <div className="text-[13px]">{name}</div>
+              <div className={cn("text-[11px]", standardId === id ? "text-[#EAE4D9]/80" : "text-muted-foreground")}>
                 {eco}
               </div>
             </button>
@@ -150,8 +148,6 @@ export function DriveControls({
         onBore={onBore2}
         onFlange={onFlange2}
       />
-      <p className="text-[11px] leading-relaxed text-muted-foreground">{boreDetail}</p>
-
       <Separator />
 
       {mode === "from-center" ? (
@@ -171,9 +167,6 @@ export function DriveControls({
             value={[targetCenterMm]}
             onValueChange={([value]) => onTarget(value)}
           />
-          <p className="text-[11px] text-muted-foreground">
-            Pulley teeth stay as entered. The belt length is the result.
-          </p>
         </label>
       ) : (
         <div className="space-y-2">
@@ -195,7 +188,7 @@ export function DriveControls({
             />
           </label>
           <label className="block space-y-1">
-            <Label>Or stock belt</Label>
+            <Label>Stock belt</Label>
             <select
               value={beltKnown ? String(lengthTeeth) : "custom"}
               onChange={(event) => {
@@ -212,9 +205,6 @@ export function DriveControls({
               {!beltKnown ? <option value="custom">Custom {lengthTeeth}T</option> : null}
             </select>
           </label>
-          <p className="text-[11px] text-muted-foreground">
-            Length snaps to a whole {standard.pitchMm} mm pitch. Center distance is the result.
-          </p>
         </div>
       )}
 
@@ -231,69 +221,61 @@ export function DriveControls({
           value={[Math.min(30, Math.max(3, beltWidthMm))]}
           onValueChange={([value]) => onBeltWidth(value)}
         />
-        <p className="text-[11px] text-muted-foreground">
-          Width of the belt loop. {standard.name} catalog belts are {standard.beltWidthMm} mm. Face width is the pulley.
-        </p>
       </label>
 
-      <label className="block space-y-2">
-        <span className="flex items-baseline justify-between">
-          <Label>Face width</Label>
-          <span className="font-mono text-[12px] text-primary">{faceWidthMm.toFixed(1)} mm</span>
-        </span>
-        <Slider
-          min={standardId === "gt2-2mm" ? 4 : standardId === "gt2-3mm" ? 6 : 9}
-          max={standardId === "gt2-2mm" ? 12 : standardId === "gt2-3mm" ? 20 : 25}
-          step={0.5}
-          value={[faceWidthMm]}
-          onValueChange={([value]) => onFace(value)}
-        />
-        <p className="text-[11px] text-muted-foreground">
-          {standard.name} pulleys. Keep the face at least as wide as the belt.
-        </p>
-      </label>
-
-      <label className="block space-y-2">
-        <span className="flex items-baseline justify-between">
-          <Label>FDM bore clearance</Label>
-          <span className="font-mono text-[12px] text-primary">{clearanceMm.toFixed(2)} mm</span>
-        </span>
-        <Slider
-          min={0}
-          max={0.3}
-          step={0.01}
-          value={[clearanceMm]}
-          onValueChange={([value]) => onClearance(value)}
-        />
-        <p className="text-[11px] text-muted-foreground">
-          Use 0 mm for a CNC bore or a broached hex. 0.10 mm radial is a typical FDM starting point.
-        </p>
-      </label>
-
-      <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1">
-          <Label>Flange thickness</Label>
-          <Input
-            type="number"
-            min={0.8}
-            max={4}
-            step={0.1}
-            value={flangeThicknessMm}
-            onChange={(event) => onFlangeThickness(Number(event.target.value))}
+      <details className="space-y-3">
+        <summary className="cursor-pointer text-[13px] text-primary">Pulley fit</summary>
+        <label className="block space-y-2">
+          <span className="flex items-baseline justify-between">
+            <Label>Face width</Label>
+            <span className="font-mono text-[12px] text-primary">{faceWidthMm.toFixed(1)} mm</span>
+          </span>
+          <Slider
+            min={standardId === "gt2-2mm" ? 4 : standardId === "gt2-3mm" ? 6 : 9}
+            max={standardId === "gt2-2mm" ? 12 : standardId === "gt2-3mm" ? 20 : 25}
+            step={0.5}
+            value={[faceWidthMm]}
+            onValueChange={([value]) => onFace(value)}
           />
         </label>
-        <label className="space-y-1">
-          <Label>Flange lip</Label>
-          <Input
-            type="number"
-            min={0.5}
-            max={8}
-            step={0.1}
-            value={flangeExtensionMm}
-            onChange={(event) => onFlangeExtension(Number(event.target.value))}
+        <label className="block space-y-2">
+          <span className="flex items-baseline justify-between">
+            <Label>Bore clearance</Label>
+            <span className="font-mono text-[12px] text-primary">{clearanceMm.toFixed(2)} mm</span>
+          </span>
+          <Slider
+            min={0}
+            max={0.3}
+            step={0.01}
+            value={[clearanceMm]}
+            onValueChange={([value]) => onClearance(value)}
           />
         </label>
-      </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1">
+            <Label>Flange thickness</Label>
+            <Input
+              type="number"
+              min={0.8}
+              max={4}
+              step={0.1}
+              value={flangeThicknessMm}
+              onChange={(event) => onFlangeThickness(Number(event.target.value))}
+            />
+          </label>
+          <label className="space-y-1">
+            <Label>Flange lip</Label>
+            <Input
+              type="number"
+              min={0.5}
+              max={8}
+              step={0.1}
+              value={flangeExtensionMm}
+              onChange={(event) => onFlangeExtension(Number(event.target.value))}
+            />
+          </label>
+        </div>
+      </details>
     </div>
   );
 }
