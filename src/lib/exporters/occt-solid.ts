@@ -1,4 +1,6 @@
 import { circlePoints, pulleyGeometry, signedArea, solveCenterDistance } from "@/lib/cad-math/belt";
+import { partMesh, type PartModel, type Station } from "@/lib/cad-math/generators";
+import { meshToStl } from "@/lib/exporters/stl";
 import { beltLoopProfile } from "@/lib/cad-math/belt-loop";
 import { boreOutline, toothOutline } from "@/lib/cad-math/profile";
 import type { PitchStandard, PulleyConfig, Vec2 } from "@/lib/cad-math/types";
@@ -378,4 +380,120 @@ export async function buildBeltCadExport(
     `[pitchline] OCCT belt ${safe}: ${importedSolids} solid, volume ${importedVolume.toFixed(3)} mm^3, STEP ${step?.byteLength ?? 0} bytes, STL ${triangleCount} triangles`,
   );
   return { step, stl, volumeMm3: importedVolume, solids: importedSolids, stepError };
+}
+
+function holeRadius(station: Station): number {
+  if (!station.hole?.length) return 0;
+  let radius = 0;
+  for (const point of station.hole) radius = Math.max(radius, Math.hypot(point.x, point.y));
+  return radius;
+}
+
+function sameLoop(a: Vec2[], b: Vec2[]) {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (Math.hypot(a[index].x - b[index].x, a[index].y - b[index].y) > 1e-4) return false;
+  }
+  return true;
+}
+
+function cutBore(oc: OpenCascadeInstance, shape: TopoDS_Shape, radius: number, z0: number, z1: number) {
+  if (!(radius > 0.2)) return shape;
+  const axis = new oc.gp_Ax2_2(new oc.gp_Pnt_3(0, 0, z0), new oc.gp_Dir_4(0, 0, 1), new oc.gp_Dir_4(1, 0, 0));
+  const cylinder = new oc.BRepPrimAPI_MakeCylinder_3(axis, radius, Math.max(0.2, z1 - z0));
+  const tool = cylinder.Shape();
+  cylinder.delete();
+  const progress = new oc.Message_ProgressRange_1();
+  const cut = new oc.BRepAlgoAPI_Cut_3(shape, tool, progress);
+  progress.delete();
+  if (!cut.IsDone()) {
+    cut.delete();
+    throw new Error("OpenCASCADE bore cut failed");
+  }
+  const result = cut.Shape();
+  cut.delete();
+  return result;
+}
+
+function loftBody(oc: OpenCascadeInstance, stations: Station[]): TopoDS_Shape {
+  const ruled = stations.every((station) => station.outer.length === stations[0].outer.length);
+  const maker = new oc.BRepOffsetAPI_ThruSections(true, ruled, 1e-6);
+  for (const station of stations) {
+    maker.AddWire(wire(oc, ccw(station.outer), station.z));
+  }
+  const progress = new oc.Message_ProgressRange_1();
+  maker.Build(progress);
+  progress.delete();
+  if (!maker.IsDone()) {
+    maker.delete();
+    throw new Error("OpenCASCADE loft failed");
+  }
+  const shape = maker.Shape();
+  maker.delete();
+  const z0 = Math.min(...stations.map((station) => station.z)) - 0.5;
+  const z1 = Math.max(...stations.map((station) => station.z)) + 0.5;
+  return cutBore(oc, shape, holeRadius(stations[0]), z0, z1);
+}
+
+function bodySolid(oc: OpenCascadeInstance, stations: Station[]): TopoDS_Shape {
+  const prism =
+    stations.length === 2 &&
+    sameLoop(stations[0].outer, stations[1].outer) &&
+    stations[1].z !== stations[0].z;
+  if (prism) {
+    return extrude(oc, stations[0].outer, stations[0].hole, stations[0].z, stations[1].z - stations[0].z);
+  }
+  if (stations.every((station) => station.outer.length === stations[0].outer.length)) {
+    return loftBody(oc, stations);
+  }
+  const slices: TopoDS_Shape[] = [];
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const height = stations[index + 1].z - stations[index].z;
+    if (Math.abs(height) < 1e-6) continue;
+    slices.push(extrude(oc, stations[index].outer, stations[index].hole, stations[index].z, height));
+  }
+  return fuse(oc, slices);
+}
+
+export async function buildPartExport(model: PartModel, name: string): Promise<CadExport> {
+  if (model.belt) {
+    const { standardById } = await import("@/lib/cad-math/standards");
+    return buildBeltCadExport(
+      standardById("gt2-2mm"),
+      model.belt.z1,
+      model.belt.z2,
+      model.belt.teeth,
+      model.belt.width,
+      name,
+    );
+  }
+  const mesh = partMesh(model, "export");
+  const stl = new Uint8Array(meshToStl(mesh, name));
+  const oc = await kernel();
+  const safe = name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 48) || "part";
+  let step: Uint8Array | null = null;
+  let stepError: string | null = null;
+  let volume = 0;
+  let solids = 0;
+  try {
+    const shapes = model.bodies.map((body) => bodySolid(oc, body.stations));
+    const solid = shapes.length === 1 ? shapes[0] : fuse(oc, shapes);
+    volume = volumeOf(oc, solid);
+    solids = solidCount(oc, solid);
+    if (volume < 0) {
+      solid.Reverse();
+      volume = -volume;
+    }
+    if (!(volume > 0) || solids < 1) throw new Error("OpenCASCADE solid is empty");
+    const written = writeStep(oc, solid, `/${safe}.step`);
+    const stepText = new TextDecoder().decode(written);
+    if (!stepText.includes("MANIFOLD_SOLID_BREP") || !stepText.includes("SI_UNIT(.MILLI.,.METRE.)")) {
+      throw new Error("STEP file is missing a millimetre manifold solid");
+    }
+    step = written;
+  } catch (error) {
+    stepError = error instanceof Error ? error.message : "STEP export failed";
+    console.error("[pitchline] part STEP failed, STL remains available", stepError);
+  }
+  return { step, stl, volumeMm3: volume, solids, stepError };
 }

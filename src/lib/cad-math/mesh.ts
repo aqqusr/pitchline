@@ -46,7 +46,7 @@ function wallOutward(ax: number, ay: number, bx: number, by: number): boolean {
   return nx * midX + ny * midY > 0;
 }
 
-function extrudeSolid(outerIn: Vec2[], holeIn: Vec2[] | null, z0: number, z1: number): MeshData {
+export function extrudeSolid(outerIn: Vec2[], holeIn: Vec2[] | null, z0: number, z1: number): MeshData {
   const outer = signedArea(outerIn) > 0 ? outerIn : [...outerIn].reverse();
   const hole = holeIn
     ? signedArea(holeIn) < 0

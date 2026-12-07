@@ -1,4 +1,5 @@
-import { buildBeltCadExport, buildCadExport, type CadExport } from "@/lib/exporters/occt-solid";
+import { buildBeltCadExport, buildCadExport, buildPartExport, type CadExport } from "@/lib/exporters/occt-solid";
+import { buildPart } from "@/lib/cad-math/generators";
 import { standardById } from "@/lib/cad-math/standards";
 import type { PitchStandardId, PulleyConfig } from "@/lib/cad-math/types";
 
@@ -15,6 +16,19 @@ export async function POST(request: Request) {
       standardId?: PitchStandardId;
       config?: Partial<PulleyConfig>;
       belt?: { z1?: number; z2?: number; teeth?: number; widthMm?: number };
+      herringbone?: { module?: number; teeth?: number; helix?: number; bore?: number; face?: number };
+      gear?: {
+        module?: number;
+        teeth?: number;
+        helix?: number;
+        bore?: number;
+        face?: number;
+        pressure?: number;
+        tip?: number;
+        boreId?: string;
+        clearance?: number;
+        outside?: number;
+      };
     };
     const standardId =
       body.standardId === "htd-5m" || body.standardId === "gt2-2mm" || body.standardId === "gt2-3mm"
@@ -23,7 +37,24 @@ export async function POST(request: Request) {
     const standard = standardById(standardId);
     const name = (body.name ?? "pulley").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 48);
     let cad: CadExport;
-    if (body.part === "belt") {
+    if (body.part === "herringbone" || body.part === "spur" || body.part === "internal") {
+      const raw = (body.gear ?? body.herringbone ?? {}) as NonNullable<typeof body.gear>;
+      const fields: Record<string, string> = {
+        module: String(finite(raw.module, 2)),
+        teeth: String(Math.round(finite(raw.teeth, 20))),
+        face: String(finite(raw.face, body.part === "herringbone" ? 15 : 8)),
+        bore: String(finite(raw.bore, 0)),
+        pressure: String(finite(raw.pressure, 20)),
+        tip: String(finite(raw.tip, 0)),
+        clearance: String(finite(raw.clearance, 0.1)),
+      };
+      if (body.part !== "spur") fields.helix = String(finite(raw.helix, 15));
+      if (raw.outside) fields.outside = String(finite(raw.outside, 80));
+      if (raw.boreId) fields.boreId = String(raw.boreId);
+      const model = buildPart(body.part, fields, "export");
+      if (!model) throw new Error("Gear export failed");
+      cad = await buildPartExport(model, name);
+    } else if (body.part === "belt") {
       const belt = body.belt ?? {};
       const round = (value: unknown, min: number, max: number, fallback: number) => {
         const number = Math.round(finite(value, fallback));

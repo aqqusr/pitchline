@@ -2,11 +2,63 @@
 
 import { AlertTriangle, Copy, Download } from "lucide-react";
 import { Formula } from "@/components/calculator/formula-block";
+import { SwapText } from "@/components/motion/swap-text";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { LengthControl, useLength } from "@/components/device-memory";
 import type { GeneratedBelt } from "@/lib/cad-math/belt";
-import type { BeltMatch, CalculatorMode, DriveAnalysis, PitchStandard } from "@/lib/cad-math/types";
-import { cn, formatMm, formatSignedMm } from "@/lib/utils";
+import type { CalculatorMode, DriveAnalysis, PitchStandard } from "@/lib/cad-math/types";
+import { formatLength } from "@/lib/units";
+import { cn } from "@/lib/utils";
+
+export function SpeedReadout({
+  ratioLabel,
+  ratio,
+  rpm,
+  onRpm,
+}: {
+  ratioLabel: string;
+  ratio: number;
+  rpm: string;
+  onRpm: (value: string) => void;
+}) {
+  const input = Number(rpm);
+  const ready = rpm.trim() !== "" && Number.isFinite(input) && input >= 0 && Number.isFinite(ratio) && ratio !== 0;
+  const output = ready ? input / ratio : null;
+  return (
+    <div className="space-y-2.5 border border-line p-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[13px] text-muted-foreground">Gear ratio</span>
+        <span className="text-right">
+          <span className="block font-mono text-[1.65rem] leading-none text-primary">{ratioLabel}</span>
+          {ratioLabel.includes(":") ? (
+            <span className="mt-1 block font-mono text-[12px] text-muted-foreground">{Math.abs(ratio).toFixed(3)}</span>
+          ) : null}
+        </span>
+      </div>
+      <label className="flex items-center justify-between gap-3">
+        <span className="text-[13px] text-muted-foreground">Input rpm</span>
+        <Input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step={1}
+          value={rpm}
+          placeholder="0"
+          onChange={(event) => onRpm(event.target.value)}
+          className="h-8 w-24 text-right"
+        />
+      </label>
+      <div className="flex items-baseline justify-between gap-3 border-t border-line pt-2">
+        <span className="text-[13px] text-muted-foreground">Output rpm</span>
+        <span className="font-mono text-[1.65rem] leading-none text-primary">
+          <SwapText value={output == null ? "—" : output.toFixed(1)} />
+        </span>
+      </div>
+    </div>
+  );
+}
 
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
@@ -25,9 +77,6 @@ export function ResultsPanel({
   mode,
   generated,
   targetCenterMm,
-  matches,
-  selectedTeeth,
-  onSelectMatch,
   holeDiameterMm,
   onHoleDiameter,
   onExportStl,
@@ -38,15 +87,15 @@ export function ResultsPanel({
   onExportTarget,
   onExportBeltStl,
   onExportBeltStep,
+  rpm,
+  onRpm,
+  ratio,
 }: {
   drive: DriveAnalysis;
   standard: PitchStandard;
   mode: CalculatorMode;
   generated: GeneratedBelt;
   targetCenterMm: number;
-  matches: BeltMatch[];
-  selectedTeeth: number | null;
-  onSelectMatch: (teeth: number) => void;
   pulleyLabel: string;
   holeDiameterMm: number;
   onHoleDiameter: (value: number) => void;
@@ -59,12 +108,15 @@ export function ResultsPanel({
   beltWidthMm: number;
   onExportBeltStl: () => void;
   onExportBeltStep: () => void;
+  rpm: string;
+  onRpm: (value: string) => void;
+  ratio: number;
 }) {
-  const selected = matches.find((match) => match.teeth === selectedTeeth) ?? matches[0];
   const solvingBelt = mode === "from-center";
   const headline = solvingBelt ? drive.beltLengthMm : drive.centerMm;
+  const { unit, len } = useLength();
   const copyHeadline = () => {
-    if (Number.isFinite(headline)) void navigator.clipboard.writeText(headline.toFixed(3));
+    if (Number.isFinite(headline)) void navigator.clipboard.writeText(`${formatLength(headline, unit)} ${unit}`);
   };
   return (
     <div className="space-y-5">
@@ -74,8 +126,8 @@ export function ResultsPanel({
         </div>
         <div className="mt-1 flex items-end justify-between gap-2 border-b border-line pb-3">
           <div className="font-mono text-[2rem] leading-none tracking-tight text-primary">
-            {Number.isFinite(headline) ? formatMm(headline) : "—"}
-            <span className="ml-1.5 text-sm text-muted-foreground">mm</span>
+            <SwapText value={Number.isFinite(headline) ? len(headline) : "—"} />
+            <span className="ml-1.5 text-sm text-muted-foreground">{unit}</span>
           </div>
           <Button
             variant="outline"
@@ -87,22 +139,23 @@ export function ResultsPanel({
           </Button>
         </div>
         <p className="mt-2 font-mono text-[12px] text-primary">
-          {drive.beltTeeth}T · {formatMm(solvingBelt ? drive.centerMm : drive.beltLengthMm)} mm{" "}
+          {drive.beltTeeth}T · {len(solvingBelt ? drive.centerMm : drive.beltLengthMm)} {unit}{" "}
           {solvingBelt ? "center" : "pitch length"}
         </p>
         {solvingBelt && Number.isFinite(generated.idealLengthMm) ? (
           <p className="mt-1 font-mono text-[12px] text-muted-foreground">
-            {formatMm(generated.idealLengthMm)} mm at {formatMm(targetCenterMm, 1)} mm → {generated.teeth}T
+            {len(generated.idealLengthMm)} {unit} at {len(targetCenterMm)} {unit} → {generated.teeth}T
           </p>
         ) : null}
-        <p className="mt-2 font-mono text-[12px] text-muted-foreground">{drive.ratioLabel}</p>
       </div>
 
+      <SpeedReadout ratioLabel={drive.ratioLabel} ratio={ratio} rpm={rpm} onRpm={onRpm} />
+
       <div className="grid grid-cols-2 gap-x-5">
-        <Stat label="Pitch 1" value={formatMm(drive.pulley1.pitchDiameterMm)} unit="mm" />
-        <Stat label="Pitch 2" value={formatMm(drive.pulley2.pitchDiameterMm)} unit="mm" />
-        <Stat label="Outside 1" value={formatMm(drive.pulley1.outsideDiameterMm)} unit="mm" />
-        <Stat label="Outside 2" value={formatMm(drive.pulley2.outsideDiameterMm)} unit="mm" />
+        <Stat label="Pitch 1" value={len(drive.pulley1.pitchDiameterMm)} unit={unit} />
+        <Stat label="Pitch 2" value={len(drive.pulley2.pitchDiameterMm)} unit={unit} />
+        <Stat label="Outside 1" value={len(drive.pulley1.outsideDiameterMm)} unit={unit} />
+        <Stat label="Outside 2" value={len(drive.pulley2.outsideDiameterMm)} unit={unit} />
       </div>
 
       {drive.warnings.map((warning) => (
@@ -115,43 +168,6 @@ export function ResultsPanel({
         </div>
       ))}
 
-      {mode === "from-center" ? (
-        <div className="space-y-1.5">
-          <div className="text-[13px] text-primary">Belts that fit</div>
-          {matches.length === 0 ? (
-            <p className="text-xs text-accent">Center is too small.</p>
-          ) : (
-            matches.map((match) => (
-              <button
-                key={match.teeth}
-                type="button"
-                onClick={() => onSelectMatch(match.teeth)}
-                className={cn(
-                  "flex w-full items-center justify-between border-b border-line px-1 py-2 text-left",
-                  match.teeth === selected?.teeth ? "border-l-2 border-l-accent pl-2" : "hover:text-primary",
-                )}
-              >
-                <span>
-                  <span className="font-mono text-sm">{match.teeth}T</span>
-                  <span className="ml-2 text-[11px] text-muted-foreground">
-                    {match.lengthMm.toFixed(0)} mm
-                    {match.catalog ? ` · ${match.source}` : ""}
-                  </span>
-                </span>
-                <span
-                  className={cn(
-                    "font-mono text-[11px]",
-                    match.condition === "tension" ? "text-accent" : "text-primary",
-                  )}
-                >
-                  {formatSignedMm(match.deltaMm)}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-      ) : null}
-
       <Separator />
 
       <details className="group">
@@ -162,6 +178,7 @@ export function ResultsPanel({
             display
             tex={String.raw`L=2C\cos\alpha+R_1(\pi-2\alpha)+R_2(\pi+2\alpha)`}
           />
+          <Formula display tex={String.raw`i=\frac{z_2}{z_1}\qquad n_2=n_1/i`} />
         </div>
       </details>
 
@@ -207,40 +224,31 @@ export function ResultsPanel({
             <Download className="size-3.5" /> Belt STEP
           </Button>
         </div>
-        <label className="block space-y-1">
-          <span className="text-[12px] text-muted-foreground">Plate hole</span>
-          <div className="flex gap-1">
-            {[
-              ["11", 11],
-              ["8", 8],
-              ["22.225", 22.225],
-              ["28.575", 28.575],
-            ].map(([label, value]) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => onHoleDiameter(Number(value))}
-                className={cn(
-                  "h-7 flex-1 border font-mono text-[10px]",
-                  Math.abs(holeDiameterMm - Number(value)) < 0.001
-                    ? "border-accent bg-accent text-[#EAE4D9]"
-                    : "border-line text-muted-foreground hover:text-primary",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <input
-            type="number"
-            min={2}
-            max={80}
-            step={0.025}
-            value={holeDiameterMm}
-            onChange={(event) => onHoleDiameter(Number(event.target.value))}
-            className="h-8 w-full rounded-[2px] border border-line bg-canvas px-2 font-mono text-sm text-primary outline-none focus:border-accent"
-          />
-        </label>
+        <LengthControl
+          label="Plate hole"
+          mm={holeDiameterMm}
+          minMm={2}
+          maxMm={80}
+          stepMm={0.025}
+          onMm={onHoleDiameter}
+        />
+        <div className="flex gap-1">
+          {[11, 8, 22.225, 28.575].map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => onHoleDiameter(value)}
+              className={cn(
+                "h-7 flex-1 border font-mono text-[10px]",
+                Math.abs(holeDiameterMm - value) < 0.001
+                  ? "border-accent bg-accent text-[#EAE4D9]"
+                  : "border-line text-muted-foreground hover:text-primary",
+              )}
+            >
+              {formatLength(value, unit)}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

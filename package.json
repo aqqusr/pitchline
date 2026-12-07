@@ -2,6 +2,7 @@
   "name": "pitchline",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "GT2 and HTD timing-belt pulley generator for FTC and FRC teams.",
   "engines": {
     "node": ">=20"
@@ -28,6 +29,7 @@
     "earcut": "^3.2.4",
     "katex": "^0.19.0",
     "lucide-react": "^1.57.0",
+    "motion": "^15.0.1",
     "next": "^16.4.5",
     "opencascade.js": "^2.0.0-beta.b5ff984",
     "react": "19.3.0",

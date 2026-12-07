@@ -115,6 +115,14 @@ function roundedRect(width: number, height: number, radius: number): Vec2[] {
   return points;
 }
 
+export function loopsDxf(loops: Vec2[][]): string {
+  const dxf = new Dxf();
+  for (const loop of loops) {
+    if (loop.length > 2) dxf.add(polyline("CUT", loop, true));
+  }
+  return dxf.toString();
+}
+
 export function plateDxf(drive: DriveAnalysis, holeDiameterMm: number, label: string): string {
   const margin = 16;
   const holeR = holeDiameterMm / 2;

@@ -1,5 +1,8 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { DeviceShell } from "@/components/device-shell";
+import { SiteHeader } from "@/components/site-header";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 
@@ -25,7 +28,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-background text-foreground">{children}</body>
+      <body className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+        <DeviceShell>
+          <Suspense fallback={<div className="h-11 shrink-0 border-b border-line bg-surface" />}>
+            <SiteHeader />
+          </Suspense>
+          {children}
+        </DeviceShell>
+      </body>
     </html>
   );
 }

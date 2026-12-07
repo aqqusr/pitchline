@@ -1,13 +1,12 @@
 "use client";
 
-import { DraftNumber } from "@/components/calculator/draft-number";
 import { PulleyFields } from "@/components/calculator/pulley-fields";
-import { Input } from "@/components/ui/input";
+import { LengthControl, useDevice } from "@/components/device-memory";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { beltsFor } from "@/lib/cad-math/standards";
+import { formatLength } from "@/lib/units";
 import type {
   BoreId,
   CalculatorMode,
@@ -84,9 +83,12 @@ export function DriveControls({
   flangeExtensionMm: number;
   onFlangeExtension: (extension: number) => void;
 }) {
+  const { unit } = useDevice();
   const belts = beltsFor(standardId);
   const lengthTeeth = Math.round(beltLengthMm / standard.pitchMm);
   const beltKnown = belts.some((belt) => belt.teeth === lengthTeeth);
+  const faceMin = standardId === "gt2-2mm" ? 4 : standardId === "gt2-3mm" ? 6 : 9;
+  const faceMax = standardId === "gt2-2mm" ? 12 : standardId === "gt2-3mm" ? 20 : 25;
 
   return (
     <div className="space-y-5">
@@ -151,42 +153,30 @@ export function DriveControls({
       <Separator />
 
       {mode === "from-center" ? (
-        <label className="block space-y-1">
-          <Label>Center distance</Label>
-          <DraftNumber
-            min={10}
-            max={800}
-            step={0.1}
-            value={targetCenterMm}
-            onCommit={onTarget}
-          />
-          <Slider
-            min={30}
-            max={400}
-            step={0.5}
-            value={[targetCenterMm]}
-            onValueChange={([value]) => onTarget(value)}
-          />
-        </label>
+        <LengthControl
+          label="Center distance"
+          mm={targetCenterMm}
+          minMm={10}
+          maxMm={800}
+          stepMm={0.1}
+          sliderMinMm={30}
+          sliderMaxMm={400}
+          sliderStepMm={0.5}
+          onMm={onTarget}
+        />
       ) : (
         <div className="space-y-2">
-          <label className="block space-y-1">
-            <Label>Belt length</Label>
-            <DraftNumber
-              min={40}
-              max={2500}
-              step={standard.pitchMm}
-              value={beltLengthMm}
-              onCommit={onBeltLength}
-            />
-            <Slider
-              min={Math.round(60 / standard.pitchMm) * standard.pitchMm}
-              max={Math.round(1200 / standard.pitchMm) * standard.pitchMm}
-              step={standard.pitchMm}
-              value={[beltLengthMm]}
-              onValueChange={([value]) => onBeltLength(value)}
-            />
-          </label>
+          <LengthControl
+            label="Belt length"
+            mm={beltLengthMm}
+            minMm={40}
+            maxMm={2500}
+            stepMm={standard.pitchMm}
+            sliderMinMm={Math.round(60 / standard.pitchMm) * standard.pitchMm}
+            sliderMaxMm={Math.round(1200 / standard.pitchMm) * standard.pitchMm}
+            sliderStepMm={standard.pitchMm}
+            onMm={onBeltLength}
+          />
           <label className="block space-y-1">
             <Label>Stock belt</Label>
             <select
@@ -198,7 +188,7 @@ export function DriveControls({
             >
               {belts.map((belt) => (
                 <option key={belt.teeth} value={belt.teeth}>
-                  {belt.teeth}T · {belt.lengthMm} mm · {belt.source}
+                  {belt.teeth}T · {formatLength(belt.lengthMm, unit)} {unit} · {belt.source}
                   {belt.sku ? ` · ${belt.sku}` : ""}
                 </option>
               ))}
@@ -208,72 +198,51 @@ export function DriveControls({
         </div>
       )}
 
-      <label className="block space-y-1">
-        <span className="flex items-baseline justify-between">
-          <Label>Belt width</Label>
-          <span className="font-mono text-[12px] text-primary">{beltWidthMm.toFixed(1)} mm</span>
-        </span>
-        <DraftNumber min={3} max={30} step={0.1} value={beltWidthMm} onCommit={onBeltWidth} />
-        <Slider
-          min={3}
-          max={30}
-          step={0.5}
-          value={[Math.min(30, Math.max(3, beltWidthMm))]}
-          onValueChange={([value]) => onBeltWidth(value)}
-        />
-      </label>
+      <LengthControl
+        label="Belt width"
+        mm={beltWidthMm}
+        minMm={3}
+        maxMm={30}
+        stepMm={0.1}
+        sliderStepMm={0.5}
+        onMm={onBeltWidth}
+      />
 
       <details className="space-y-3">
         <summary className="cursor-pointer text-[13px] text-primary">Pulley fit</summary>
-        <label className="block space-y-2">
-          <span className="flex items-baseline justify-between">
-            <Label>Face width</Label>
-            <span className="font-mono text-[12px] text-primary">{faceWidthMm.toFixed(1)} mm</span>
-          </span>
-          <Slider
-            min={standardId === "gt2-2mm" ? 4 : standardId === "gt2-3mm" ? 6 : 9}
-            max={standardId === "gt2-2mm" ? 12 : standardId === "gt2-3mm" ? 20 : 25}
-            step={0.5}
-            value={[faceWidthMm]}
-            onValueChange={([value]) => onFace(value)}
-          />
-        </label>
-        <label className="block space-y-2">
-          <span className="flex items-baseline justify-between">
-            <Label>Bore clearance</Label>
-            <span className="font-mono text-[12px] text-primary">{clearanceMm.toFixed(2)} mm</span>
-          </span>
-          <Slider
-            min={0}
-            max={0.3}
-            step={0.01}
-            value={[clearanceMm]}
-            onValueChange={([value]) => onClearance(value)}
-          />
-        </label>
+        <LengthControl
+          label="Face width"
+          mm={faceWidthMm}
+          minMm={faceMin}
+          maxMm={faceMax}
+          stepMm={0.5}
+          onMm={onFace}
+        />
+        <LengthControl
+          label="Bore clearance"
+          mm={clearanceMm}
+          minMm={0}
+          maxMm={0.3}
+          stepMm={0.01}
+          onMm={onClearance}
+        />
         <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-1">
-            <Label>Flange thickness</Label>
-            <Input
-              type="number"
-              min={0.8}
-              max={4}
-              step={0.1}
-              value={flangeThicknessMm}
-              onChange={(event) => onFlangeThickness(Number(event.target.value))}
-            />
-          </label>
-          <label className="space-y-1">
-            <Label>Flange lip</Label>
-            <Input
-              type="number"
-              min={0.5}
-              max={8}
-              step={0.1}
-              value={flangeExtensionMm}
-              onChange={(event) => onFlangeExtension(Number(event.target.value))}
-            />
-          </label>
+          <LengthControl
+            label="Flange thickness"
+            mm={flangeThicknessMm}
+            minMm={0.8}
+            maxMm={4}
+            stepMm={0.1}
+            onMm={onFlangeThickness}
+          />
+          <LengthControl
+            label="Flange lip"
+            mm={flangeExtensionMm}
+            minMm={0.5}
+            maxMm={8}
+            stepMm={0.1}
+            onMm={onFlangeExtension}
+          />
         </div>
       </details>
     </div>

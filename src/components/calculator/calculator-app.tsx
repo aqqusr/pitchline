@@ -4,9 +4,12 @@ import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { DriveControls } from "@/components/calculator/drive-controls";
+import { GearStudio } from "@/components/calculator/gear-studio";
+import { HerringboneStudio } from "@/components/calculator/herringbone-studio";
 import { ResultsPanel } from "@/components/calculator/results-panel";
+import { StudioTools, type StudioTool } from "@/components/calculator/studio-tools";
 import { Button } from "@/components/ui/button";
-import { analyzeDrive, generateBeltFromCenter, generateBeltFromLength, matchBelts } from "@/lib/cad-math/belt";
+import { analyzeDrive, generateBeltFromCenter, generateBeltFromLength } from "@/lib/cad-math/belt";
 import { buildPulleyMesh } from "@/lib/cad-math/mesh";
 import { beltsFor, standardById } from "@/lib/cad-math/standards";
 import type {
@@ -18,7 +21,8 @@ import type {
 } from "@/lib/cad-math/types";
 import { downloadBuffer } from "@/lib/exporters/download";
 import { plateDxf, profileDxf } from "@/lib/exporters/dxf";
-import { clamp, formatMm } from "@/lib/utils";
+import { useRecordHistory, useLength } from "@/components/device-memory";
+import { clamp } from "@/lib/utils";
 
 const PulleyViewport = dynamic(
   () => import("@/components/canvas/pulley-scene").then((mod) => mod.PulleyViewport),
@@ -58,9 +62,10 @@ export function CalculatorApp() {
   const [wireframe, setWireframe] = useState(false);
   const [showPitch, setShowPitch] = useState(true);
   const [resetNonce, setResetNonce] = useState(0);
-  const [selectedMatch, setSelectedMatch] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [tool, setTool] = useState<StudioTool>("pulleys");
+  const [rpm, setRpm] = useState("");
 
   const standard = standardById(standardId);
   const safeZ1 = integer(z1, 8, 120, 24);
@@ -80,14 +85,7 @@ export function CalculatorApp() {
         : generateBeltFromLength(standard, safeZ1, safeZ2, safeLength),
     [mode, standard, safeZ1, safeZ2, safeTarget, safeLength],
   );
-  const matches = useMemo(
-    () => matchBelts(safeTarget, standard, safeZ1, safeZ2, beltsFor(standardId)),
-    [safeTarget, standard, safeZ1, safeZ2, standardId],
-  );
-  const activeBelt =
-    mode === "from-center" && matches.some((match) => match.teeth === selectedMatch)
-      ? (selectedMatch as number)
-      : generated.teeth;
+  const activeBelt = generated.teeth;
 
   const drive = useMemo(
     () =>
@@ -104,6 +102,17 @@ export function CalculatorApp() {
       ),
     [standard, safeZ1, safeZ2, activeBelt, bore1, bore2, safeClearance, safeFace, safeBelt],
   );
+
+  useRecordHistory(
+    tool === "pulleys" ? "Pulleys" : "",
+    tool === "pulleys" ? standard.name : "",
+    [
+      { label: "Teeth", text: `${safeZ1} / ${safeZ2}` },
+      { label: "Center", mm: drive.centerMm },
+      { label: "Belt", mm: drive.beltLengthMm },
+    ],
+  );
+  const { unit, len } = useLength();
 
   const pulley1 = useMemo<PulleyConfig>(
     () => ({
@@ -143,7 +152,6 @@ export function CalculatorApp() {
     const fallbackTeeth = id === "gt2-3mm" ? 210 : id === "gt2-2mm" ? 100 : 120;
     const teeth = belts.some((belt) => belt.teeth === generated.teeth) ? generated.teeth : fallbackTeeth;
     setBeltLengthMm(teeth * next.pitchMm);
-    setSelectedMatch(null);
   };
 
   const partName = (which: 1 | 2) => {
@@ -208,16 +216,11 @@ export function CalculatorApp() {
   };
 
   return (
-    <div className="relative z-10 flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-4 py-2.5">
-        <div className="flex items-baseline gap-4">
-          <div className="font-mono text-[11px] tracking-[0.28em] text-primary">PITCHLINE</div>
-          <div className="hidden text-[13px] text-muted-foreground sm:block">Pulleys and belts</div>
-        </div>
-      </header>
-
+    <div className="relative z-10 flex h-full min-h-0 flex-col overflow-hidden">
+      {tool === "pulleys" ? (
       <div className="grid min-h-0 flex-1 lg:grid-cols-[340px_minmax(0,1fr)_332px]">
-        <aside className="min-h-0 overflow-y-auto border-line bg-surface px-4 py-4 lg:border-r">
+        <aside className="glass m-3 min-h-0 overflow-y-auto p-4">
+          <StudioTools tool={tool} onTool={setTool} />
           <DriveControls
             mode={mode}
             onMode={setMode}
@@ -226,16 +229,8 @@ export function CalculatorApp() {
             standard={standard}
             z1={safeZ1}
             z2={safeZ2}
-            onZ1={(value) => {
-              const next = Math.round(value);
-              setZ1(next);
-              if (next !== z1) setSelectedMatch(null);
-            }}
-            onZ2={(value) => {
-              const next = Math.round(value);
-              setZ2(next);
-              if (next !== z2) setSelectedMatch(null);
-            }}
+            onZ1={(value) => setZ1(Math.round(value))}
+            onZ2={(value) => setZ2(Math.round(value))}
             bore1={bore1}
             bore2={bore2}
             onBore1={setBore1}
@@ -246,15 +241,9 @@ export function CalculatorApp() {
             onFlange2={setFlange2}
             beltLengthMm={safeLength}
             onBeltLength={setBeltLengthMm}
-            onBeltTeeth={(teeth) => {
-              setBeltLengthMm(teeth * standard.pitchMm);
-              setSelectedMatch(null);
-            }}
+            onBeltTeeth={(teeth) => setBeltLengthMm(teeth * standard.pitchMm)}
             targetCenterMm={safeTarget}
-            onTarget={(value) => {
-              setTargetCenterMm(clamp(value, 10, 800));
-              setSelectedMatch(null);
-            }}
+            onTarget={(value) => setTargetCenterMm(clamp(value, 10, 800))}
             beltWidthMm={safeBelt}
             onBeltWidth={setBeltWidthMm}
             faceWidthMm={safeFace}
@@ -285,10 +274,10 @@ export function CalculatorApp() {
           />
           <div className="pointer-events-none absolute top-4 left-4">
             <div className="font-mono text-[13px] text-primary">
-              {standard.name} · {activeBelt}T · {drive.beltLengthMm.toFixed(0)} mm
+              {standard.name} · {activeBelt}T · {len(drive.beltLengthMm, 0)} {unit}
             </div>
             <div className="mt-1 font-mono text-[13px] text-muted-foreground">
-              {drive.valid ? `${formatMm(drive.centerMm)} mm center` : "Belt too short"}
+              {drive.valid ? `${len(drive.centerMm)} ${unit} center` : "Belt too short"}
             </div>
           </div>
           <div className="absolute top-4 right-4 flex gap-1">
@@ -333,16 +322,13 @@ export function CalculatorApp() {
           ) : null}
         </main>
 
-        <aside className="min-h-0 overflow-y-auto border-line bg-surface px-4 py-4 lg:border-l">
+        <aside className="glass m-3 min-h-0 overflow-y-auto p-4">
           <ResultsPanel
             drive={drive}
             standard={standard}
             mode={mode}
             generated={generated}
             targetCenterMm={safeTarget}
-            matches={matches}
-            selectedTeeth={activeBelt}
-            onSelectMatch={setSelectedMatch}
             pulleyLabel={partName(exportTarget)}
             holeDiameterMm={holeDiameterMm}
             onHoleDiameter={setHoleDiameterMm}
@@ -378,9 +364,17 @@ export function CalculatorApp() {
             onExportBeltStep={() => {
               saveBelt("step");
             }}
+            rpm={rpm}
+            onRpm={setRpm}
+            ratio={safeZ2 / safeZ1}
           />
         </aside>
       </div>
+      ) : tool === "herringbone" ? (
+        <HerringboneStudio onTool={setTool} />
+      ) : (
+        <GearStudio tool={tool} onTool={setTool} />
+      )}
     </div>
   );
 }
