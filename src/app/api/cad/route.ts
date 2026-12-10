@@ -28,6 +28,7 @@ export async function POST(request: Request) {
         boreId?: string;
         clearance?: number;
         outside?: number;
+        hand?: string;
       };
     };
     const standardId =
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
       if (body.part !== "spur") fields.helix = String(finite(raw.helix, 15));
       if (raw.outside) fields.outside = String(finite(raw.outside, 80));
       if (raw.boreId) fields.boreId = String(raw.boreId);
+      if (raw.hand === "left" || raw.hand === "right") fields.hand = raw.hand;
       const model = buildPart(body.part, fields, "export");
       if (!model) throw new Error("Gear export failed");
       cad = await buildPartExport(model, name);

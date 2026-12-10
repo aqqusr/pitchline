@@ -90,14 +90,9 @@ export function SiteHeader() {
             </button>
           </>
         ) : (
-          <>
-            <button type="button" onClick={() => setAuthMode("login")} className="text-[13px] text-muted-foreground hover:text-primary">
-              Log in
-            </button>
-            <button type="button" onClick={() => setAuthMode("register")} className="text-[13px] text-primary">
-              Register
-            </button>
-          </>
+          <button type="button" onClick={() => setAuthMode("login")} className="text-[13px] text-primary">
+            Log in
+          </button>
         )}
         <nav className="flex items-center gap-3" aria-label="Legal">
         {LEGAL.map((item) => (

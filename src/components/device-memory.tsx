@@ -21,11 +21,30 @@ export type HistoryEntry = {
   title: string;
   facts: HistoryFact[];
   note: string;
+  params?: Record<string, unknown>;
 };
+
+export type StudioId = "pulleys" | "spur" | "planetary" | "herringbone";
+
+const STUDIO_IDS: StudioId[] = ["pulleys", "spur", "planetary", "herringbone"];
+
+const STUDIO_FROM_LABEL: Record<string, StudioId> = {
+  Pulleys: "pulleys",
+  Spur: "spur",
+  Planetary: "planetary",
+  "Double helical": "herringbone",
+};
+
+export function studioOf(tool: string): StudioId | null {
+  if ((STUDIO_IDS as string[]).includes(tool)) return tool as StudioId;
+  return STUDIO_FROM_LABEL[tool] ?? null;
+}
 
 type Store = {
   unit: Unit;
   history: HistoryEntry[];
+  drafts: Partial<Record<StudioId, Record<string, unknown>>>;
+  active: Partial<Record<StudioId, string>>;
 };
 
 type AuthMode = "login" | "register";
@@ -37,20 +56,35 @@ type Device = {
   hydrated: boolean;
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
-  record: (entry: { tool: string; title: string; facts: HistoryFact[] }) => void;
+  draftFor: (tool: StudioId) => Record<string, unknown> | undefined;
+  generationFor: (tool: StudioId) => number;
+  saveDraft: (tool: StudioId, params: Record<string, unknown>) => void;
+  commitSetup: (
+    input: { tool: StudioId; title: string; facts: HistoryFact[]; params: Record<string, unknown> },
+    preferredId: string | null,
+  ) => string;
+  activeId: (tool: StudioId) => string | null;
+  restore: (id: string) => void;
+  pendingTool: StudioId | null;
+  clearPendingTool: () => void;
   setNote: (id: string, note: string) => void;
   removeEntry: (id: string) => void;
   user: string | null;
   authMode: AuthMode | null;
   setAuthMode: (mode: AuthMode | null) => void;
-  signIn: (mode: AuthMode, username: string, password: string) => Promise<void>;
+  signIn: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
 const DeviceContext = createContext<Device | null>(null);
 
 function emptyStore(): Store {
-  return { unit: "mm", history: [] };
+  return { unit: "mm", history: [], drafts: {}, active: {} };
+}
+
+function readParams(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
 }
 
 function readStore(): Store {
@@ -63,34 +97,85 @@ function readStore(): Store {
       ? parsed.history
           .filter((entry) => entry && typeof entry.id === "string" && typeof entry.title === "string")
           .slice(0, 40)
+          .map((entry) => ({ ...entry, params: readParams(entry.params) }))
       : [];
-    return { unit, history };
+    const drafts: Store["drafts"] = {};
+    if (parsed.drafts && typeof parsed.drafts === "object") {
+      for (const id of STUDIO_IDS) {
+        const params = readParams(parsed.drafts[id]);
+        if (params) drafts[id] = params;
+      }
+    }
+    const active: Store["active"] = {};
+    if (parsed.active && typeof parsed.active === "object") {
+      for (const id of STUDIO_IDS) {
+        const value = parsed.active[id];
+        if (typeof value === "string") active[id] = value;
+      }
+    }
+    return { unit, history, drafts, active };
   } catch {
     return emptyStore();
   }
 }
 
-function signature(entry: { tool: string; title: string; facts: HistoryFact[] }) {
-  return `${entry.tool}|${entry.title}|${entry.facts
-    .map((fact) => `${fact.label}:${fact.mm ?? ""}:${fact.text ?? ""}`)
-    .join("|")}`;
+function sameSetup(
+  prev: HistoryEntry,
+  input: { tool: string; title: string; facts: HistoryFact[]; params: Record<string, unknown> },
+) {
+  return (
+    prev.tool === input.tool &&
+    prev.title === input.title &&
+    JSON.stringify(prev.facts) === JSON.stringify(input.facts) &&
+    JSON.stringify(prev.params) === JSON.stringify(input.params)
+  );
+}
+
+function keepActive(active: Store["active"], history: HistoryEntry[]) {
+  const ids = new Set(history.map((entry) => entry.id));
+  const next: Store["active"] = {};
+  for (const id of STUDIO_IDS) {
+    const value = active[id];
+    if (value && ids.has(value)) next[id] = value;
+  }
+  return next;
 }
 
 export function DeviceProvider({ children }: { children: React.ReactNode }) {
   const [unit, setUnitState] = useState<Unit>("mm");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [drafts, setDrafts] = useState<Store["drafts"]>({});
+  const [active, setActive] = useState<Store["active"]>({});
+  const [generation, setGeneration] = useState<Partial<Record<StudioId, number>>>({});
+  const [pendingTool, setPendingTool] = useState<StudioId | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [user, setUser] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [remoteReady, setRemoteReady] = useState(false);
   const userRef = useRef<string | null>(null);
+  const activeRef = useRef<Store["active"]>({});
+  const historyRef = useRef<HistoryEntry[]>([]);
   userRef.current = user;
+  activeRef.current = active;
+  historyRef.current = history;
+
+  const applyRemoteHistory = useCallback((next: HistoryEntry[]) => {
+    setHistory(next);
+    setActive((current) => {
+      const kept = keepActive(current, next);
+      activeRef.current = kept;
+      return kept;
+    });
+  }, []);
 
   useEffect(() => {
     const stored = readStore();
     setUnitState(stored.unit);
     setHistory(stored.history);
+    setDrafts(stored.drafts);
+    activeRef.current = stored.active;
+    setActive(stored.active);
     setHydrated(true);
     let cancel = false;
     const pull = async () => {
@@ -100,7 +185,7 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         const saved = (await fetch("/api/history").then((response) => response.json())) as { history?: HistoryEntry[] };
         if (cancel) return;
         setUser(session.username);
-        if (Array.isArray(saved.history) && saved.history.length > 0) setHistory(saved.history);
+        if (Array.isArray(saved.history) && saved.history.length > 0) applyRemoteHistory(saved.history);
       } catch {
         /* keep the device copy */
       } finally {
@@ -113,18 +198,21 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
       const next = readStore();
       setUnitState(next.unit);
       setHistory(next.history);
+      setDrafts(next.drafts);
+      activeRef.current = next.active;
+      setActive(next.active);
     };
     window.addEventListener("storage", onStorage);
     return () => {
       cancel = true;
       window.removeEventListener("storage", onStorage);
     };
-  }, []);
+  }, [applyRemoteHistory]);
 
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem(KEY, JSON.stringify({ unit, history }));
-  }, [unit, history, hydrated]);
+    localStorage.setItem(KEY, JSON.stringify({ unit, history, drafts, active }));
+  }, [unit, history, drafts, active, hydrated]);
 
   useEffect(() => {
     if (!hydrated || !remoteReady || !user) return;
@@ -140,20 +228,63 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
 
   const setUnit = useCallback((next: Unit) => setUnitState(next), []);
 
-  const record = useCallback((entry: { tool: string; title: string; facts: HistoryFact[] }) => {
-    setHistory((current) => {
-      if (current[0] && signature(current[0]) === signature(entry)) return current;
-      const next: HistoryEntry = {
-        id: crypto.randomUUID(),
-        at: Date.now(),
-        tool: entry.tool,
-        title: entry.title,
-        facts: entry.facts,
-        note: "",
-      };
-      return [next, ...current].slice(0, 40);
+  const saveDraft = useCallback((tool: StudioId, params: Record<string, unknown>) => {
+    setDrafts((current) => {
+      if (JSON.stringify(current[tool]) === JSON.stringify(params)) return current;
+      return { ...current, [tool]: params };
     });
   }, []);
+
+  const commitSetup = useCallback(
+    (
+      input: { tool: StudioId; title: string; facts: HistoryFact[]; params: Record<string, unknown> },
+      preferredId: string | null,
+    ) => {
+      const current = historyRef.current;
+      const target = preferredId && current.some((entry) => entry.id === preferredId) ? preferredId : null;
+      const remember = (id: string) => {
+        if (activeRef.current[input.tool] === id) return;
+        const next = { ...activeRef.current, [input.tool]: id };
+        activeRef.current = next;
+        setActive(next);
+      };
+      if (target) {
+        const index = current.findIndex((entry) => entry.id === target);
+        const prev = current[index];
+        if (!sameSetup(prev, input)) {
+          const next = current.slice();
+          next[index] = {
+            ...prev,
+            at: Date.now(),
+            tool: input.tool,
+            title: input.title,
+            facts: input.facts,
+            params: input.params,
+          };
+          historyRef.current = next;
+          setHistory(next);
+        }
+        remember(target);
+        return target;
+      }
+      const createdId = crypto.randomUUID();
+      const created: HistoryEntry = {
+        id: createdId,
+        at: Date.now(),
+        tool: input.tool,
+        title: input.title,
+        facts: input.facts,
+        params: input.params,
+        note: "",
+      };
+      const next = [created, ...current].slice(0, 40);
+      historyRef.current = next;
+      setHistory(next);
+      remember(createdId);
+      return createdId;
+    },
+    [],
+  );
 
   const setNote = useCallback((id: string, note: string) => {
     setHistory((current) => current.map((entry) => (entry.id === id ? { ...entry, note } : entry)));
@@ -161,21 +292,57 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
 
   const removeEntry = useCallback((id: string) => {
     setHistory((current) => current.filter((entry) => entry.id !== id));
+    const next = { ...activeRef.current };
+    for (const tool of STUDIO_IDS) {
+      if (next[tool] === id) delete next[tool];
+    }
+    activeRef.current = next;
+    setActive(next);
   }, []);
 
-  const signIn = useCallback(async (mode: AuthMode, username: string, password: string) => {
-    const response = await fetch(mode === "login" ? "/api/auth/login" : "/api/auth/register", {
+  const restore = useCallback(
+    (id: string) => {
+      const entry = history.find((item) => item.id === id);
+      const tool = entry ? studioOf(entry.tool) : null;
+      if (!entry?.params || !tool) return;
+      setDrafts((current) => ({ ...current, [tool]: entry.params as Record<string, unknown> }));
+      const next = { ...activeRef.current, [tool]: entry.id };
+      activeRef.current = next;
+      setActive(next);
+      setGeneration((current) => ({ ...current, [tool]: (current[tool] ?? 0) + 1 }));
+      setPendingTool(tool);
+      setHistoryOpen(false);
+    },
+    [history],
+  );
+
+  const clearPendingTool = useCallback(() => setPendingTool(null), []);
+  const draftFor = useCallback((tool: StudioId) => drafts[tool], [drafts]);
+  const generationFor = useCallback((tool: StudioId) => generation[tool] ?? 0, [generation]);
+  const activeId = useCallback((tool: StudioId) => {
+    const saved = activeRef.current[tool];
+    if (saved && historyRef.current.some((entry) => entry.id === saved)) return saved;
+    return historyRef.current.find((entry) => studioOf(entry.tool) === tool && entry.params)?.id ?? null;
+  }, []);
+
+  const signIn = useCallback(async (username: string, password: string) => {
+    const response = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
-    const body = (await response.json()) as { username?: string; history?: HistoryEntry[]; error?: string };
+    const body = (await response.json()) as {
+      username?: string;
+      history?: HistoryEntry[];
+      created?: boolean;
+      error?: string;
+    };
     if (!response.ok || !body.username) throw new Error(body.error || "Could not sign in.");
     setUser(body.username);
-    if (mode === "login" && Array.isArray(body.history) && body.history.length > 0) setHistory(body.history);
+    if (!body.created && Array.isArray(body.history) && body.history.length > 0) applyRemoteHistory(body.history);
     setRemoteReady(true);
     setAuthMode(null);
-  }, []);
+  }, [applyRemoteHistory]);
 
   const signOut = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -190,7 +357,14 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
       hydrated,
       historyOpen,
       setHistoryOpen,
-      record,
+      draftFor,
+      generationFor,
+      saveDraft,
+      commitSetup,
+      activeId,
+      restore,
+      pendingTool,
+      clearPendingTool,
       setNote,
       removeEntry,
       user,
@@ -199,7 +373,27 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
       signIn,
       signOut,
     }),
-    [unit, setUnit, history, hydrated, historyOpen, record, setNote, removeEntry, user, authMode, signIn, signOut],
+    [
+      unit,
+      setUnit,
+      history,
+      hydrated,
+      historyOpen,
+      draftFor,
+      generationFor,
+      saveDraft,
+      commitSetup,
+      activeId,
+      restore,
+      pendingTool,
+      clearPendingTool,
+      setNote,
+      removeEntry,
+      user,
+      authMode,
+      signIn,
+      signOut,
+    ],
   );
 
   return <DeviceContext.Provider value={value}>{children}</DeviceContext.Provider>;
@@ -211,16 +405,74 @@ export function useDevice() {
   return value;
 }
 
-export function useRecordHistory(tool: string, title: string, facts: HistoryFact[]) {
-  const { record } = useDevice();
-  const factsRef = useRef(facts);
-  factsRef.current = facts;
-  const key = signature({ tool, title, facts });
+export function useSetupHistory(
+  tool: StudioId | "",
+  title: string,
+  facts: HistoryFact[],
+  params: Record<string, unknown> | null,
+  ready: boolean,
+  adopt: number,
+) {
+  const { saveDraft, commitSetup, activeId } = useDevice();
+  const baseline = useRef<string | null>(null);
+  const adoptRef = useRef(adopt);
+  const session = useRef<string | null>(null);
+  const held = useRef<{
+    tool: StudioId;
+    title: string;
+    facts: HistoryFact[];
+    params: Record<string, unknown>;
+    serial: string;
+  } | null>(null);
+  const serial = JSON.stringify({ title, facts, params });
+
   useEffect(() => {
-    if (!tool) return;
-    const timer = window.setTimeout(() => record({ tool, title, facts: factsRef.current }), 700);
+    const flush = () => {
+      const snapshot = held.current;
+      if (!snapshot || baseline.current === snapshot.serial) return;
+      session.current = commitSetup(
+        { tool: snapshot.tool, title: snapshot.title, facts: snapshot.facts, params: snapshot.params },
+        session.current,
+      );
+      baseline.current = snapshot.serial;
+    };
+    if (!ready || !tool || !params) {
+      flush();
+      return;
+    }
+    saveDraft(tool, params);
+    if (held.current && held.current.tool !== tool) flush();
+    const snapshot = { tool, title, facts, params, serial };
+    const entering = baseline.current === null || held.current?.tool !== tool || adoptRef.current !== adopt;
+    held.current = snapshot;
+    if (entering) {
+      baseline.current = serial;
+      adoptRef.current = adopt;
+      session.current = activeId(tool);
+      return;
+    }
+    if (baseline.current === serial) {
+      session.current = activeId(tool);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      session.current = commitSetup({ tool, title, facts, params }, session.current);
+      baseline.current = serial;
+    }, 700);
     return () => window.clearTimeout(timer);
-  }, [key, record, tool, title]);
+  }, [ready, tool, adopt, serial, title, saveDraft, commitSetup, activeId]);
+
+  useEffect(() => {
+    return () => {
+      const snapshot = held.current;
+      if (!snapshot || baseline.current === snapshot.serial) return;
+      commitSetup(
+        { tool: snapshot.tool, title: snapshot.title, facts: snapshot.facts, params: snapshot.params },
+        session.current,
+      );
+      baseline.current = snapshot.serial;
+    };
+  }, [commitSetup]);
 }
 
 export function LengthControl({
@@ -281,7 +533,7 @@ export function useLength() {
 }
 
 export function HistoryPanel() {
-  const { historyOpen, setHistoryOpen, history, setNote, removeEntry, unit } = useDevice();
+  const { historyOpen, setHistoryOpen, history, setNote, removeEntry, restore, unit } = useDevice();
   if (!historyOpen) return null;
   return (
     <aside className="fixed top-11 right-0 bottom-0 z-30 flex w-[min(100%,320px)] flex-col border-l border-line bg-surface">
@@ -300,9 +552,16 @@ export function HistoryPanel() {
               <li key={entry.id} className="border border-line p-2">
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="text-[13px] text-primary">{entry.title}</div>
-                  <button type="button" className="text-[11px] text-muted-foreground" onClick={() => removeEntry(entry.id)}>
-                    Remove
-                  </button>
+                  <div className="flex gap-2">
+                    {entry.params && studioOf(entry.tool) ? (
+                      <button type="button" className="text-[11px] text-primary" onClick={() => restore(entry.id)}>
+                        Open
+                      </button>
+                    ) : null}
+                    <button type="button" className="text-[11px] text-muted-foreground" onClick={() => removeEntry(entry.id)}>
+                      Remove
+                    </button>
+                  </div>
                 </div>
                 <div className="mt-1 font-mono text-[11px] text-muted-foreground">
                   {new Date(entry.at).toLocaleString(undefined, {

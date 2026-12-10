@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { Formula } from "@/components/calculator/formula-block";
 import { GearExportBar, downloadGearDxf, useGearExport, type GearFile } from "@/components/calculator/gear-export";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { LengthControl, useLength, useRecordHistory } from "@/components/device-memory";
+import { LengthControl, useDevice, useLength, useSetupHistory } from "@/components/device-memory";
 import { buildPart, doubleHelicalSpec, partMesh } from "@/lib/cad-math/generators";
 import { gearRatioLabel } from "@/lib/calc/engineering";
 import { helicalSheet } from "@/lib/formulas/gear-report";
@@ -28,6 +28,38 @@ const SolidViewport = dynamic(
     ),
   },
 );
+
+const HELICAL_BORES = new Set(["round-5", "round-6", "round-8", "round-half", "rev-hex-5", "hex-half", "maxhex-half", "rex-8"]);
+
+function helicalText(value: unknown) {
+  return typeof value === "string" && value.length <= 24 ? value : null;
+}
+
+function parseHelical(raw: Record<string, unknown> | undefined) {
+  if (!raw) return null;
+  const moduleMm = helicalText(raw.moduleMm);
+  const teeth = helicalText(raw.teeth);
+  const mate = helicalText(raw.mate);
+  const helix = helicalText(raw.helix);
+  const face = helicalText(raw.face);
+  const pressure = helicalText(raw.pressure);
+  const tipMm = helicalText(raw.tipMm);
+  const boreId = typeof raw.boreId === "string" && HELICAL_BORES.has(raw.boreId) ? (raw.boreId as BoreId) : null;
+  const clearanceMm = typeof raw.clearanceMm === "number" && raw.clearanceMm >= 0 && raw.clearanceMm <= 0.3 ? raw.clearanceMm : null;
+  if (!moduleMm || !teeth || !mate || !helix || !face || !pressure || !tipMm || !boreId || clearanceMm == null) return null;
+  return {
+    moduleMm,
+    teeth,
+    mate,
+    helix,
+    face,
+    pressure,
+    tipMm,
+    boreId,
+    clearanceMm,
+    rpm: typeof raw.rpm === "string" ? raw.rpm.slice(0, 12) : "",
+  };
+}
 
 const EMPTY: MeshData = { positions: new Float32Array(), indices: new Uint32Array() };
 const CREAM = "#C8BBA8";
@@ -117,6 +149,37 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
   const [showPitch, setShowPitch] = useState(true);
   const [resetNonce, setResetNonce] = useState(0);
   const exporter = useGearExport();
+  const { hydrated, draftFor, generationFor } = useDevice();
+  const [settled, setSettled] = useState(false);
+  const seenHelical = useRef(0);
+  const helicalGen = generationFor("herringbone");
+
+  const applyHelical = (draft: NonNullable<ReturnType<typeof parseHelical>>) => {
+    setModuleMm(draft.moduleMm);
+    setTeeth(draft.teeth);
+    setMate(draft.mate);
+    setHelix(draft.helix);
+    setFace(draft.face);
+    setPressure(draft.pressure);
+    setTipMm(draft.tipMm);
+    setBoreId(draft.boreId);
+    setClearanceMm(draft.clearanceMm);
+    setRpm(draft.rpm);
+  };
+
+  useEffect(() => {
+    if (!hydrated || settled) return;
+    const draft = parseHelical(draftFor("herringbone"));
+    if (draft) applyHelical(draft);
+    setSettled(true);
+  }, [hydrated, settled, draftFor]);
+
+  useEffect(() => {
+    if (!settled || helicalGen === seenHelical.current) return;
+    seenHelical.current = helicalGen;
+    const draft = parseHelical(draftFor("herringbone"));
+    if (draft) applyHelical(draft);
+  }, [settled, helicalGen, draftFor]);
 
   const askedBore = boreById(boreId).sizeMm + clearanceMm * 2;
   const spec = useMemo(
@@ -135,18 +198,26 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
   const mateTeeth = Math.min(120, Math.max(17, Math.round(Number(mate) || 40)));
   const center = ((spec.teeth + mateTeeth) * spec.transverse) / 2;
   const { unit, len } = useLength();
-  useRecordHistory("Double helical", "Double helical", [
-    { label: "Module", mm: spec.moduleMm },
-    { label: "Teeth", text: String(spec.teeth) },
-    { label: "Helix", text: `${spec.helix}°` },
-    { label: "Gear 2", text: String(mateTeeth) },
-    { label: "Bore", text: boreById(boreId).name },
-    { label: "Face", mm: spec.face },
-    { label: "Tip", mm: spec.tipD },
-  ]);
+  const helicalParams = useMemo(
+    () => ({ moduleMm, teeth, mate, helix, face, pressure, tipMm, boreId, clearanceMm, rpm }),
+    [moduleMm, teeth, mate, helix, face, pressure, tipMm, boreId, clearanceMm, rpm],
+  );
+  const helicalFacts = useMemo(
+    () => [
+      { label: "Module", mm: spec.moduleMm },
+      { label: "Teeth", text: String(spec.teeth) },
+      { label: "Helix", text: `${spec.helix}°` },
+      { label: "Gear 2", text: String(mateTeeth) },
+      { label: "Bore", text: boreById(boreId).name },
+      { label: "Face", mm: spec.face },
+      { label: "Tip", mm: spec.tipD },
+    ],
+    [spec, mateTeeth, boreId],
+  );
+  useSetupHistory("herringbone", "Double helical", helicalFacts, helicalParams, settled, helicalGen);
 
   const bodies = useMemo(() => {
-    const build = (count: number) => {
+    const build = (count: number, hand: "left" | "right") => {
       const model = buildPart(
         "herringbone",
         {
@@ -159,6 +230,7 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
           tip: String(spec.tipRadiusMm),
           boreId,
           clearance: String(clearanceMm),
+          hand,
         },
         "preview",
       );
@@ -166,9 +238,9 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
     };
     const half = center / 2;
     return [
-      { mesh: placeMesh(build(spec.teeth), -half, 0), color: CREAM, pitchRadius: spec.pitchD / 2, x: -half },
+      { mesh: placeMesh(build(spec.teeth, "right"), -half, 0), color: CREAM, pitchRadius: spec.pitchD / 2, x: -half },
       {
-        mesh: placeMesh(build(mateTeeth), half, Math.PI - Math.PI / mateTeeth),
+        mesh: placeMesh(build(mateTeeth, "left"), half, -(Math.PI - Math.PI / mateTeeth)),
         color: BURGUNDY,
         pitchRadius: (mateTeeth * spec.transverse) / 2,
         x: half,
@@ -189,8 +261,13 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
       tip: spec.tipRadiusMm,
       boreId,
       clearance: clearanceMm,
+      hand: member === "b" ? "left" : "right",
     };
   };
+
+  if (!settled) {
+    return <div className="grid min-h-0 flex-1 place-items-center text-sm text-muted-foreground">Starting…</div>;
+  }
 
   return (
     <div className="grid min-h-0 flex-1 lg:grid-cols-[340px_minmax(0,1fr)_332px]">

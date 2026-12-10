@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { Formula } from "@/components/calculator/formula-block";
 import { SpeedReadout } from "@/components/calculator/results-panel";
@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import type { GearPart, GearShaft } from "@/components/canvas/gear-scene";
 import { GearExportBar, downloadGearDxf, useGearExport, type GearFile } from "@/components/calculator/gear-export";
-import { LengthControl, useLength, useRecordHistory } from "@/components/device-memory";
+import { LengthControl, useDevice, useLength, useSetupHistory } from "@/components/device-memory";
 import { gearRatioLabel, gearTrain, planetRotation, planetarySet, ringRotation, spurMesh, type PlanetMember } from "@/lib/calc/engineering";
 import { planetarySheet, spurSheet } from "@/lib/formulas/gear-report";
 import { BORE_PROFILES } from "@/lib/cad-math/standards";
@@ -88,6 +88,67 @@ function num(value: string, min: number, max: number, fallback: number) {
   return Math.min(max, Math.max(min, parsed));
 }
 
+const GEAR_BORES = new Set(["round-5", "round-6", "round-8", "round-half", "rev-hex-5", "hex-half", "maxhex-half", "rex-8"]);
+
+function gearText(value: unknown) {
+  return typeof value === "string" && value.length <= 24 ? value : null;
+}
+
+function parseStages(value: unknown) {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const stages = value.map((item) => {
+    if (!item || typeof item !== "object") return null;
+    const row = item as Record<string, unknown>;
+    const driver = gearText(row.driver);
+    const driven = gearText(row.driven);
+    return driver && driven ? { driver, driven } : null;
+  });
+  if (stages.some((item) => !item)) return null;
+  return stages as Array<{ driver: string; driven: string }>;
+}
+
+function parseSpur(raw: Record<string, unknown> | undefined) {
+  if (!raw) return null;
+  const stages = parseStages(raw.stages);
+  const moduleMm = gearText(raw.moduleMm);
+  const pressure = gearText(raw.pressure);
+  const tipMm = gearText(raw.tipMm);
+  const faceMm = gearText(raw.faceMm);
+  const boreId = typeof raw.boreId === "string" && GEAR_BORES.has(raw.boreId) ? (raw.boreId as BoreId) : null;
+  const stageCount = raw.stageCount === 1 || raw.stageCount === 2 || raw.stageCount === 3 ? raw.stageCount : null;
+  const clearanceMm = typeof raw.clearanceMm === "number" && raw.clearanceMm >= 0 && raw.clearanceMm <= 0.3 ? raw.clearanceMm : null;
+  if (!stages || !moduleMm || !pressure || !tipMm || !faceMm || !boreId || !stageCount || clearanceMm == null) return null;
+  return { moduleMm, stages, stageCount, pressure, tipMm, faceMm, boreId, clearanceMm, rpm: typeof raw.rpm === "string" ? raw.rpm.slice(0, 12) : "" };
+}
+
+function parsePlanetary(raw: Record<string, unknown> | undefined) {
+  if (!raw) return null;
+  const moduleMm = gearText(raw.moduleMm);
+  const sun = gearText(raw.sun);
+  const planet = gearText(raw.planet);
+  const count = gearText(raw.count);
+  const pressure = gearText(raw.pressure);
+  const tipMm = gearText(raw.tipMm);
+  const faceMm = gearText(raw.faceMm);
+  const fixed = raw.fixed === "ring" || raw.fixed === "sun" || raw.fixed === "carrier" ? raw.fixed : null;
+  const boreId = typeof raw.boreId === "string" && GEAR_BORES.has(raw.boreId) ? (raw.boreId as BoreId) : null;
+  const clearanceMm = typeof raw.clearanceMm === "number" && raw.clearanceMm >= 0 && raw.clearanceMm <= 0.3 ? raw.clearanceMm : null;
+  if (!moduleMm || !sun || !planet || !count || !pressure || !tipMm || !faceMm || !fixed || !boreId || clearanceMm == null) return null;
+  return {
+    moduleMm,
+    sun,
+    planet,
+    count,
+    fixed: fixed as PlanetMember,
+    pressure,
+    tipMm,
+    faceMm,
+    boreId,
+    clearanceMm,
+    rpm: typeof raw.rpm === "string" ? raw.rpm.slice(0, 12) : "",
+  };
+}
+
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
     <div className="border-b border-line py-2">
@@ -129,6 +190,85 @@ export function GearStudio({
   const [clearanceMm, setClearanceMm] = useState(0.1);
   const [member, setMember] = useState("a");
   const exporter = useGearExport();
+  const { hydrated, draftFor, generationFor } = useDevice();
+  const [settled, setSettled] = useState(false);
+  const [aligned, setAligned] = useState(tool);
+  const seenSpur = useRef(0);
+  const seenPlanet = useRef(0);
+
+  const applyShared = (draft: { moduleMm: string; pressure: string; tipMm: string; faceMm: string; boreId: BoreId; clearanceMm: number; rpm: string }) => {
+    setModuleMm(draft.moduleMm);
+    setPressure(draft.pressure);
+    setTipMm(draft.tipMm);
+    setFaceMm(draft.faceMm);
+    setBoreId(draft.boreId);
+    setClearanceMm(draft.clearanceMm);
+    setRpm(draft.rpm);
+  };
+
+  useEffect(() => {
+    if (!hydrated || settled) return;
+    const spur = parseSpur(draftFor("spur"));
+    const planetary = parsePlanetary(draftFor("planetary"));
+    if (spur) {
+      setStages(spur.stages);
+      setStageCount(spur.stageCount);
+    }
+    if (planetary) {
+      setSun(planetary.sun);
+      setPlanet(planetary.planet);
+      setCount(planetary.count);
+      setFixed(planetary.fixed);
+    }
+    const active = tool === "spur" ? spur : planetary;
+    if (active) applyShared(active);
+    setSettled(true);
+  }, [hydrated, settled, draftFor, tool]);
+
+  const spurGen = generationFor("spur");
+  const planetGen = generationFor("planetary");
+  useEffect(() => {
+    if (!settled || aligned === tool) return;
+    const fallback = { moduleMm: "2", pressure: "20", tipMm: "0.2", faceMm: "8", boreId: "round-8" as BoreId, clearanceMm: 0.1, rpm: "" };
+    if (tool === "spur") {
+      const spur = parseSpur(draftFor("spur"));
+      if (spur) {
+        setStages(spur.stages);
+        setStageCount(spur.stageCount);
+        applyShared(spur);
+      } else applyShared(fallback);
+    } else {
+      const planetary = parsePlanetary(draftFor("planetary"));
+      if (planetary) {
+        setSun(planetary.sun);
+        setPlanet(planetary.planet);
+        setCount(planetary.count);
+        setFixed(planetary.fixed);
+        applyShared(planetary);
+      } else applyShared(fallback);
+    }
+    setAligned(tool);
+  }, [tool, settled, aligned, draftFor]);
+  useEffect(() => {
+    if (!settled || spurGen === seenSpur.current) return;
+    seenSpur.current = spurGen;
+    const spur = parseSpur(draftFor("spur"));
+    if (!spur) return;
+    setStages(spur.stages);
+    setStageCount(spur.stageCount);
+    applyShared(spur);
+  }, [settled, spurGen, draftFor]);
+  useEffect(() => {
+    if (!settled || planetGen === seenPlanet.current) return;
+    seenPlanet.current = planetGen;
+    const planetary = parsePlanetary(draftFor("planetary"));
+    if (!planetary) return;
+    setSun(planetary.sun);
+    setPlanet(planetary.planet);
+    setCount(planetary.count);
+    setFixed(planetary.fixed);
+    applyShared(planetary);
+  }, [settled, planetGen, draftFor]);
 
   const module = num(moduleMm, 0.5, 6, 2);
   const pressureDeg = num(pressure, 14.5, 25, 20);
@@ -328,7 +468,20 @@ export function GearStudio({
       { label: "Outside", mm: set.outsideMm },
     ];
   }, [tool, module, stages, stageCount, sun, planet, count, fixed]);
-  useRecordHistory(historyTitle, historyTitle, historyFacts);
+  const gearParams = useMemo(() => {
+    if (tool === "spur") {
+      return { moduleMm, stages, stageCount, pressure, tipMm, faceMm, boreId, clearanceMm, rpm };
+    }
+    return { moduleMm, sun, planet, count, fixed, pressure, tipMm, faceMm, boreId, clearanceMm, rpm };
+  }, [tool, moduleMm, stages, stageCount, sun, planet, count, fixed, pressure, tipMm, faceMm, boreId, clearanceMm, rpm]);
+  useSetupHistory(
+    tool,
+    historyTitle,
+    historyFacts,
+    gearParams,
+    settled && aligned === tool,
+    tool === "spur" ? spurGen : planetGen,
+  );
 
   const currentFile = (): GearFile => {
     if (tool === "planetary") {
@@ -392,6 +545,10 @@ export function GearStudio({
     }));
     return spurSheet({ module, stages: live, pressure: pressureDeg, tip: tipRadius, face, rpm: speed });
   };
+
+  if (!settled || aligned !== tool) {
+    return <div className="grid min-h-0 flex-1 place-items-center text-sm text-muted-foreground">Starting…</div>;
+  }
 
   return (
     <div className="grid min-h-0 flex-1 lg:grid-cols-[340px_minmax(0,1fr)_332px]">

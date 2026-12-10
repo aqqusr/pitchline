@@ -8,7 +8,9 @@ export async function POST(request: Request) {
     return sessionResponse({ username: result.username, history: result.history }, result.token);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not register.";
-    const status = message === "That username is taken." ? 409 : 400;
-    return sessionResponse({ error: message }, undefined, status);
+    if (message === "That username is taken.") return sessionResponse({ error: message }, undefined, 409);
+    const known =
+      message === "Use 3–24 letters, numbers, or underscores." || message === "Password needs 6 to 72 characters.";
+    return sessionResponse({ error: known ? message : "Could not register." }, undefined, 400);
   }
 }

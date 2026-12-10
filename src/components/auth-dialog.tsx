@@ -5,7 +5,6 @@ import { useDevice } from "@/components/device-memory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 
 export function AuthDialog() {
   const { authMode, setAuthMode, signIn } = useDevice();
@@ -29,7 +28,7 @@ export function AuthDialog() {
     setBusy(true);
     setError(null);
     try {
-      await signIn(authMode, username.trim(), password);
+      await signIn(username.trim(), password);
       setPassword("");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not sign in.");
@@ -50,25 +49,9 @@ export function AuthDialog() {
         <h2 id="auth-title" className="font-mono text-[11px] tracking-[0.22em] text-primary">
           ACCOUNT
         </h2>
-        <p className="mt-2 text-[13px] text-muted-foreground">History on this account stays on the server.</p>
-        <div className="mt-4 grid grid-cols-2 gap-px border border-line bg-line">
-          {(["login", "register"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => {
-                setAuthMode(mode);
-                setError(null);
-              }}
-              className={cn(
-                "bg-canvas px-2 py-2 text-[13px]",
-                authMode === mode ? "bg-accent text-[#EAE4D9]" : "text-muted-foreground hover:text-primary",
-              )}
-            >
-              {mode === "login" ? "Log in" : "Register"}
-            </button>
-          ))}
-        </div>
+        <p className="mt-2 text-[13px] text-muted-foreground">
+          A new username registers. History on this account stays on the server.
+        </p>
         <form
           className="mt-4 space-y-3"
           onSubmit={(event) => {
@@ -85,7 +68,7 @@ export function AuthDialog() {
             <Input
               type="password"
               value={password}
-              autoComplete={authMode === "register" ? "new-password" : "current-password"}
+              autoComplete="current-password"
               onChange={(event) => setPassword(event.target.value)}
             />
           </label>
@@ -96,7 +79,7 @@ export function AuthDialog() {
           ) : null}
           <div className="flex gap-2">
             <Button type="submit" disabled={busy}>
-              {authMode === "register" ? "Register" : "Log in"}
+              Log in
             </Button>
             <Button type="button" variant="outline" onClick={() => setAuthMode(null)}>
               Close

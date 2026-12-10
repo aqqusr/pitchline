@@ -24,6 +24,7 @@ export type GearFile = {
   boreId?: BoreId;
   clearance?: number;
   outside?: number;
+  hand?: "left" | "right";
 };
 
 export async function saveGearFile(format: "stl" | "step", gear: GearFile) {
