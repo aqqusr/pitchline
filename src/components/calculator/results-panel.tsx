@@ -115,6 +115,24 @@ export function ResultsPanel({
   const solvingBelt = mode === "from-center";
   const headline = solvingBelt ? drive.beltLengthMm : drive.centerMm;
   const { unit, len } = useLength();
+  const p1 = drive.pulley1;
+  const p2 = drive.pulley2;
+  const inputRpm = Number(rpm);
+  const rpmReady = rpm.trim() !== "" && Number.isFinite(inputRpm) && inputRpm >= 0 && Number.isFinite(ratio) && ratio !== 0;
+  const outputRpm = rpmReady ? inputRpm / ratio : null;
+  const alpha = Number.isFinite(drive.alphaRad) ? drive.alphaRad.toFixed(4) : "—";
+  const qty = (mm: number) => `${formatLength(mm, unit)}\\,\\mathrm{${unit}}`;
+  const formulas = [
+    String.raw`D_1=\frac{${p1.teeth}\times ${formatLength(p1.pitchMm, unit)}}{\pi}=${qty(p1.pitchDiameterMm)}`,
+    String.raw`D_2=\frac{${p2.teeth}\times ${formatLength(p2.pitchMm, unit)}}{\pi}=${qty(p2.pitchDiameterMm)}`,
+    String.raw`D_{o1}=${formatLength(p1.pitchDiameterMm, unit)}-2\times ${formatLength(p1.pldMm, unit)}=${qty(p1.outsideDiameterMm)}`,
+    String.raw`D_{o2}=${formatLength(p2.pitchDiameterMm, unit)}-2\times ${formatLength(p2.pldMm, unit)}=${qty(p2.outsideDiameterMm)}`,
+    String.raw`L=2\times ${formatLength(drive.centerMm, unit)}\cos ${alpha}+${formatLength(p1.pitchRadiusMm, unit)}(\pi-2\times ${alpha})+${formatLength(p2.pitchRadiusMm, unit)}(\pi+2\times ${alpha})=${qty(drive.beltLengthMm)}`,
+    String.raw`i=\frac{${p2.teeth}}{${p1.teeth}}=${Number.isFinite(ratio) ? ratio.toFixed(3) : "—"}`,
+    outputRpm == null
+      ? String.raw`n_2=n_1/i`
+      : String.raw`n_2=${inputRpm.toFixed(1)}/${ratio.toFixed(3)}=${outputRpm.toFixed(1)}`,
+  ];
   const copyHeadline = () => {
     if (Number.isFinite(headline)) void navigator.clipboard.writeText(`${formatLength(headline, unit)} ${unit}`);
   };
@@ -173,12 +191,9 @@ export function ResultsPanel({
       <details className="group">
         <summary className="cursor-pointer text-[13px] text-primary">Formulas</summary>
         <div className="mt-2 space-y-2">
-          <Formula display tex={String.raw`D=\frac{Zp}{\pi}\qquad D_o=D-2U`} />
-          <Formula
-            display
-            tex={String.raw`L=2C\cos\alpha+R_1(\pi-2\alpha)+R_2(\pi+2\alpha)`}
-          />
-          <Formula display tex={String.raw`i=\frac{z_2}{z_1}\qquad n_2=n_1/i`} />
+          {formulas.map((tex) => (
+            <Formula key={tex} display tex={tex} />
+          ))}
         </div>
       </details>
 

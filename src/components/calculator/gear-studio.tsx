@@ -19,7 +19,7 @@ import { planetarySheet, spurSheet } from "@/lib/formulas/gear-report";
 import { BORE_PROFILES } from "@/lib/cad-math/standards";
 import type { BoreId } from "@/lib/cad-math/types";
 import { downloadText } from "@/lib/exporters/download";
-import { formatLength } from "@/lib/units";
+import { formatLength, type Unit } from "@/lib/units";
 import { cn } from "@/lib/utils";
 
 const GearViewport = dynamic(
@@ -38,6 +38,63 @@ const RING = "#8C8880";
 
 function mateRotation(teeth: number) {
   return Math.PI - Math.PI / teeth;
+}
+
+function lengthTex(mm: number, unit: Unit) {
+  return `${formatLength(mm, unit)}\\,\\mathrm{${unit}}`;
+}
+
+function outputTex(ratio: number, rpm: string) {
+  const input = Number(rpm);
+  if (rpm.trim() === "" || !Number.isFinite(input) || input < 0 || !Number.isFinite(ratio) || ratio === 0) {
+    return String.raw`n_{out}=n_{in}/i`;
+  }
+  return String.raw`n_{out}=${input.toFixed(1)}/${ratio.toFixed(3)}=${(input / ratio).toFixed(1)}`;
+}
+
+function gearFormulaLines(
+  module: number,
+  live: Array<{ driver: number; driven: number }>,
+  meshes: Array<{ pitch1: number; pitch2: number; tip1: number; tip2: number; root1: number; root2: number; centerMm: number }>,
+  ratio: number,
+  unit: Unit,
+  rpm: string,
+) {
+  const lines = live.flatMap((stage, index) => {
+    const mesh = meshes[index];
+    const mark = live.length === 1 ? "" : `_{${index + 1}}`;
+    const moduleText = formatLength(module, unit);
+    const row = [
+      String.raw`d${mark}_1=${moduleText}\times ${stage.driver}=${lengthTex(mesh.pitch1, unit)}`,
+      String.raw`d${mark}_2=${moduleText}\times ${stage.driven}=${lengthTex(mesh.pitch2, unit)}`,
+      String.raw`a${mark}=\frac{${moduleText}}{2}(${stage.driver}+${stage.driven})=${lengthTex(mesh.centerMm, unit)}`,
+      String.raw`i${mark}=\frac{${stage.driven}}{${stage.driver}}=${(stage.driven / stage.driver).toFixed(3)}`,
+    ];
+    if (live.length === 1) {
+      row.splice(
+        3,
+        0,
+        String.raw`d_{a1}=${moduleText}(${stage.driver}+2)=${lengthTex(mesh.tip1, unit)}`,
+        String.raw`d_{a2}=${moduleText}(${stage.driven}+2)=${lengthTex(mesh.tip2, unit)}`,
+        String.raw`d_{f1}=${moduleText}(${stage.driver}-2.5)=${lengthTex(mesh.root1, unit)}`,
+        String.raw`d_{f2}=${moduleText}(${stage.driven}-2.5)=${lengthTex(mesh.root2, unit)}`,
+      );
+    }
+    return row;
+  });
+  if (live.length > 1) lines.push(String.raw`i=${ratio.toFixed(3)}`);
+  lines.push(outputTex(ratio, rpm));
+  return lines;
+}
+
+function planetFormulaLines(sun: number, planet: number, ring: number, signed: number, fixed: PlanetMember, rpm: string) {
+  const ratio =
+    fixed === "ring"
+      ? String.raw`i=\frac{${sun}+${ring}}{${sun}}=${((sun + ring) / sun).toFixed(3)}`
+      : fixed === "sun"
+        ? String.raw`i=\frac{${sun}+${ring}}{${ring}}=${((sun + ring) / ring).toFixed(3)}`
+        : String.raw`i=-\frac{${ring}}{${sun}}=${signed.toFixed(3)}`;
+  return [String.raw`z_r=${sun}+2\times ${planet}=${ring}`, ratio, outputTex(signed, rpm)];
 }
 
 function Field({
@@ -418,14 +475,7 @@ export function GearStudio({
         label: gearRatioLabel(train.ratio),
         lines,
         note: null as string | null,
-        formulas: [
-          String.raw`d=mz`,
-          String.raw`a=\frac{m}{2}(z_1+z_2)`,
-          String.raw`d_a=m(z+2)`,
-          String.raw`d_f=m(z-2.5)`,
-          String.raw`i=\frac{z_2}{z_1}\qquad i_{total}=i_1 i_2 i_3`,
-          String.raw`n_{out}=n_{in}/i\qquad \eta=0.98^{n}`,
-        ],
+        formulas: gearFormulaLines(module, live, meshes, train.ratio, unit, rpm),
       };
     }
     const sunTeeth = Math.round(num(sun, 12, 48, 20));
@@ -451,15 +501,9 @@ export function GearStudio({
         ["Outside", formatLength(set.outsideMm, unit), unit],
       ] as Array<[string, string, string?]>,
       note,
-      formulas: [
-        String.raw`z_r=z_s+2z_p`,
-        String.raw`i_{ring}=\frac{z_s+z_r}{z_s}`,
-        String.raw`i_{sun}=\frac{z_s+z_r}{z_r}`,
-        String.raw`i_{carrier}=-\frac{z_r}{z_s}`,
-        String.raw`n_{out}=n_{in}/i`,
-      ],
+      formulas: planetFormulaLines(sunTeeth, planetTeeth, set.ring, set.signed, fixed, rpm),
     };
-  }, [tool, module, stages, stageCount, sun, planet, count, fixed, unit]);
+  }, [tool, module, stages, stageCount, sun, planet, count, fixed, unit, rpm]);
 
   const caption = tool === "spur" ? (stageCount === 1 ? "Spur mesh" : "Spur train") : "Planetary set";
   const historyTitle = tool === "spur" ? "Spur" : "Planetary";

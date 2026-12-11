@@ -19,6 +19,7 @@ import { helicalSheet } from "@/lib/formulas/gear-report";
 import { BORE_PROFILES, boreById } from "@/lib/cad-math/standards";
 import type { BoreId, MeshData } from "@/lib/cad-math/types";
 import { downloadText } from "@/lib/exporters/download";
+import { formatLength } from "@/lib/units";
 
 const SolidViewport = dynamic(
   () => import("@/components/canvas/gear-scene").then((mod) => mod.SolidViewport),
@@ -401,11 +402,30 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
           <details className="group">
             <summary className="cursor-pointer text-[13px] text-primary">Formulas</summary>
             <div className="mt-2 space-y-2">
-              <Formula display tex={String.raw`m_t=\frac{m_n}{\cos\beta}`} />
-              <Formula display tex={String.raw`d=\frac{z m_n}{\cos\beta}`} />
-              <Formula display tex={String.raw`d_a=d+2m_n`} />
-              <Formula display tex={String.raw`d_f=d-2.5m_n`} />
-              <Formula display tex={String.raw`L=\frac{\pi d}{\tan\beta}`} />
+              <Formula
+                display
+                tex={String.raw`m_t=\frac{${formatLength(spec.moduleMm, unit)}}{\cos ${spec.helix.toFixed(1)}^\circ}=${formatLength(spec.transverse, unit)}\,\mathrm{${unit}}`}
+              />
+              <Formula
+                display
+                tex={String.raw`d_1=${spec.teeth}\times ${formatLength(spec.transverse, unit)}=${formatLength(spec.pitchD, unit)}\,\mathrm{${unit}}`}
+              />
+              <Formula
+                display
+                tex={String.raw`d_2=${mateTeeth}\times ${formatLength(spec.transverse, unit)}=${formatLength(mateTeeth * spec.transverse, unit)}\,\mathrm{${unit}}`}
+              />
+              <Formula
+                display
+                tex={String.raw`d_a=${formatLength(spec.pitchD, unit)}+2\times ${formatLength(spec.moduleMm, unit)}=${formatLength(spec.tipD, unit)}\,\mathrm{${unit}}`}
+              />
+              <Formula
+                display
+                tex={String.raw`d_f=${formatLength(spec.pitchD, unit)}-2.5\times ${formatLength(spec.moduleMm, unit)}=${formatLength(spec.rootD, unit)}\,\mathrm{${unit}}`}
+              />
+              <Formula
+                display
+                tex={String.raw`L=\frac{\pi\times ${formatLength(spec.pitchD, unit)}}{\tan ${spec.helix.toFixed(1)}^\circ}=${formatLength(spec.lead, unit)}\,\mathrm{${unit}}`}
+              />
             </div>
           </details>
           <GearExportBar
