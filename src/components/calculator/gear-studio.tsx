@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { Formula } from "@/components/calculator/formula-block";
+import { MotionBar, spinRpm } from "@/components/calculator/motion-bar";
 import { SpeedReadout } from "@/components/calculator/results-panel";
 import { StudioTools, type StudioTool } from "@/components/calculator/studio-tools";
 import { Button } from "@/components/ui/button";
@@ -181,6 +182,7 @@ export function GearStudio({
   const [fixed, setFixed] = useState<PlanetMember>("ring");
   const [rpm, setRpm] = useState("");
   const [wireframe, setWireframe] = useState(false);
+  const [playing, setPlaying] = useState(true);
   const [showPitch, setShowPitch] = useState(true);
   const [resetNonce, setResetNonce] = useState(0);
   const [pressure, setPressure] = useState("20");
@@ -286,9 +288,12 @@ export function GearStudio({
         driver: Math.round(num(stage.driver, 12, 80, 20)),
         driven: Math.round(num(stage.driven, 12, 80, 40)),
       }));
+      let shaftRatio = 1;
       live.forEach((stage, index) => {
         const z = index * (face + 2);
         const center = (module * (stage.driver + stage.driven)) / 2;
+        const driverRatio = shaftRatio;
+        const drivenRatio = -shaftRatio * (stage.driver / stage.driven);
         parts.push({
           kind: "spur",
           module,
@@ -297,6 +302,7 @@ export function GearStudio({
           y: 0,
           z,
           rotation: 0,
+          ratio: driverRatio,
           color: CREAM,
           ...tooth,
         });
@@ -308,13 +314,15 @@ export function GearStudio({
           y: 0,
           z,
           rotation: mateRotation(stage.driven),
+          ratio: drivenRatio,
           color: BURGUNDY,
           ...tooth,
         });
         if (index > 0) {
           const lower = (index - 1) * (face + 2);
-          shafts.push({ x: cursor, y: 0, z0: lower + face * 0.2, z1: z + face * 0.8 });
+          shafts.push({ x: cursor, y: 0, z0: lower + face * 0.2, z1: z + face * 0.8, ratio: driverRatio });
         }
+        shaftRatio = drivenRatio;
         cursor += center;
       });
       const xs = parts.flatMap((part) => (part.kind === "spur" ? [part.x] : []));
@@ -328,6 +336,13 @@ export function GearStudio({
       const planetTeeth = Math.round(num(planet, 12, 36, 25));
       const planets = Math.round(num(count, 2, 6, 3));
       const set = planetarySet(module, sunTeeth, planetTeeth, planets, fixed);
+      const zs = sunTeeth;
+      const zp = planetTeeth;
+      const zr = set.ring;
+      const sunRatio = fixed === "sun" ? 0 : 1;
+      const ringRatio = fixed === "ring" ? 0 : fixed === "sun" ? 1 : -zs / zr;
+      const carrierRatio = fixed === "carrier" ? 0 : fixed === "ring" ? zs / (zs + zr) : zr / (zs + zr);
+      const planetRatio = -(sunRatio - carrierRatio) * (zs / zp);
       parts.push({
         kind: "spur",
         module,
@@ -336,6 +351,7 @@ export function GearStudio({
         y: 0,
         z: 0,
         rotation: 0,
+        ratio: sunRatio,
         color: BURGUNDY,
         ...tooth,
       });
@@ -349,6 +365,8 @@ export function GearStudio({
           y: place.y,
           z: 0,
           rotation: planetRotation(phi, sunTeeth, planetTeeth),
+          ratio: planetRatio,
+          orbitRatio: carrierRatio,
           color: CREAM,
           ...tooth,
         });
@@ -360,6 +378,7 @@ export function GearStudio({
         outside: set.outsideMm / 2,
         z: 0,
         rotation: ringRotation(planetTeeth, set.ring),
+        ratio: ringRatio,
         color: RING,
         pressureDeg,
         tipRadiusMm: tipRadius,
@@ -712,6 +731,7 @@ export function GearStudio({
           wireframe={wireframe}
           showPitch={showPitch}
           resetNonce={resetNonce}
+          spinRpm={spinRpm(rpm, playing)}
         />
         <div className="pointer-events-none absolute top-4 left-4 font-mono text-[13px] text-primary">{caption}</div>
         <div className="absolute top-4 right-4 flex gap-1">
@@ -727,6 +747,7 @@ export function GearStudio({
             <RotateCcw className="size-3.5" />
           </Button>
         </div>
+        <MotionBar rpm={rpm} ratio={read.ratio} playing={playing} onPlaying={setPlaying} />
       </main>
 
       <aside className="glass m-3 min-h-0 overflow-y-auto p-4">

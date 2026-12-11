@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { DriveControls } from "@/components/calculator/drive-controls";
+import { MotionBar, spinRpm } from "@/components/calculator/motion-bar";
 import { GearStudio } from "@/components/calculator/gear-studio";
 import { HerringboneStudio } from "@/components/calculator/herringbone-studio";
 import { ResultsPanel } from "@/components/calculator/results-panel";
@@ -128,6 +129,7 @@ export function CalculatorApp() {
   const [exportTarget, setExportTarget] = useState<1 | 2>(1);
   const [holeDiameterMm, setHoleDiameterMm] = useState(11);
   const [wireframe, setWireframe] = useState(false);
+  const [playing, setPlaying] = useState(true);
   const [showPitch, setShowPitch] = useState(true);
   const [resetNonce, setResetNonce] = useState(0);
   const [exporting, setExporting] = useState(false);
@@ -425,6 +427,7 @@ export function CalculatorApp() {
             resetNonce={resetNonce}
             beltTeeth={drive.beltTeeth}
             beltWidthMm={safeBelt}
+            spinRpm={spinRpm(rpm, playing)}
           />
           <div className="pointer-events-none absolute top-4 left-4">
             <div className="font-mono text-[13px] text-primary">
@@ -455,6 +458,7 @@ export function CalculatorApp() {
               <RotateCcw className="size-3.5" />
             </Button>
           </div>
+          <MotionBar rpm={rpm} ratio={safeZ2 / safeZ1} playing={playing} onPlaying={setPlaying} />
           {!drive.valid ? (
             <div className="absolute bottom-4 left-4 text-[13px] text-accent">Belt too short</div>
           ) : null}

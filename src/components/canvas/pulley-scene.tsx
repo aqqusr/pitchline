@@ -1,10 +1,12 @@
 "use client";
 
 import { Grid, Line, OrbitControls } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { MotionClock, useMotionAngle } from "@/components/canvas/motion-clock";
 import { buildBeltMesh, buildPulleyMesh } from "@/lib/cad-math/mesh";
+import type { MeshData } from "@/lib/cad-math/types";
 import type { PitchStandard, PulleyConfig, PulleyGeometry } from "@/lib/cad-math/types";
 
 function useGeometry(positions: Float32Array, indices: Uint32Array) {
@@ -19,6 +21,27 @@ function useGeometry(positions: Float32Array, indices: Uint32Array) {
 
   useEffect(() => () => geometry.dispose(), [geometry]);
   return geometry;
+}
+
+function writeBelt(geometry: THREE.BufferGeometry, mesh: MeshData) {
+  if (mesh.positions.length === 0) return;
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const index = geometry.getIndex();
+  if (
+    position &&
+    index &&
+    position.array.length === mesh.positions.length &&
+    index.array.length === mesh.indices.length
+  ) {
+    position.array.set(mesh.positions);
+    position.needsUpdate = true;
+    (index.array as Uint32Array).set(mesh.indices);
+    index.needsUpdate = true;
+  } else {
+    geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
+    geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+  }
+  geometry.computeVertexNormals();
 }
 
 function PitchCircle({ radius, z, color }: { radius: number; z: number; color: string }) {
@@ -41,6 +64,7 @@ function PulleyBody({
   color,
   wireframe,
   showPitch,
+  ratio,
 }: {
   config: PulleyConfig;
   standard: PitchStandard;
@@ -49,6 +73,7 @@ function PulleyBody({
   color: string;
   wireframe: boolean;
   showPitch: boolean;
+  ratio: number;
 }) {
   const built = useMemo(
     () => buildPulleyMesh(config, standard, "preview"),
@@ -59,9 +84,15 @@ function PulleyBody({
     config.faceWidthMm +
     (config.flange === "none" ? 0 : config.flangeThicknessMm) +
     0.35;
+  const ref = useRef<THREE.Group>(null);
+  const clock = useMotionAngle();
+  useFrame(() => {
+    if (!ref.current || !clock) return;
+    ref.current.rotation.z = clock.current * ratio;
+  });
 
   return (
-    <group position={[x, 0, 0]}>
+    <group ref={ref} position={[x, 0, 0]}>
       <mesh geometry={mesh}>
         <meshStandardMaterial
           color={color}
@@ -85,6 +116,7 @@ function BeltBody({
   z0,
   width,
   wireframe,
+  pitchRadius,
 }: {
   standard: PitchStandard;
   z1: number;
@@ -94,12 +126,23 @@ function BeltBody({
   z0: number;
   width: number;
   wireframe: boolean;
+  pitchRadius: number;
 }) {
   const built = useMemo(
     () => buildBeltMesh(standard, z1, z2, centerMm, teeth, z0, width, "preview"),
     [standard, z1, z2, centerMm, teeth, z0, width],
   );
   const geometry = useGeometry(built.positions, built.indices);
+  const clock = useMotionAngle();
+  useFrame(() => {
+    if (!clock || built.positions.length === 0) return;
+    const pitch = standard.pitchMm;
+    const travel = ((clock.current * pitchRadius) % pitch + pitch) % pitch;
+    const stamp = geometry.userData as { travel?: number };
+    if (stamp.travel != null && Math.abs(stamp.travel - travel) < 1e-4) return;
+    stamp.travel = travel;
+    writeBelt(geometry, buildBeltMesh(standard, z1, z2, centerMm, teeth, z0, width, "preview", travel));
+  });
   if (built.positions.length === 0) return null;
   return (
     <mesh geometry={geometry}>
@@ -130,6 +173,7 @@ export function PulleyViewport({
   resetNonce,
   beltTeeth,
   beltWidthMm,
+  spinRpm,
 }: {
   standard: PitchStandard;
   pulley1: PulleyConfig;
@@ -143,6 +187,7 @@ export function PulleyViewport({
   resetNonce: number;
   beltTeeth: number;
   beltWidthMm: number;
+  spinRpm: number;
 }) {
   const span = valid
     ? centerMm + geometry1.outsideRadiusMm + geometry2.outsideRadiusMm + 30
@@ -184,6 +229,7 @@ export function PulleyViewport({
         infiniteGrid
       />
       <group rotation={[-Math.PI / 2, 0, 0]} position={[0, lift, 0]}>
+        <MotionClock rpm={spinRpm}>
         {valid ? (
           <>
             <PulleyBody
@@ -194,6 +240,7 @@ export function PulleyViewport({
               color="#C8BBA8"
               wireframe={wireframe}
               showPitch={showPitch}
+              ratio={1}
             />
             <PulleyBody
               config={pulley2}
@@ -203,6 +250,7 @@ export function PulleyViewport({
               color="#7A1D2E"
               wireframe={wireframe}
               showPitch={showPitch}
+              ratio={pulley1.teeth / pulley2.teeth}
             />
             <BeltBody
               standard={standard}
@@ -213,9 +261,11 @@ export function PulleyViewport({
               z0={beltZ}
               width={beltWidthMm}
               wireframe={wireframe}
+              pitchRadius={geometry1.pitchRadiusMm}
             />
           </>
         ) : null}
+        </MotionClock>
       </group>
       <OrbitControls
         makeDefault

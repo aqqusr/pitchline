@@ -305,6 +305,7 @@ export function beltLoopProfile(
   teeth: number,
   quality: "preview" | "export" = "preview",
   radialClearance = 0,
+  travelMm = 0,
 ): BeltLoopProfile | null {
   if (!Number.isInteger(teeth) || teeth < 3) return null;
   const pitch = standard.pitchMm;
@@ -330,7 +331,7 @@ export function beltLoopProfile(
   const profile = toothProfile(standard, arcStepsFor(teeth, quality));
   const innerRaw: Vec2[] = [];
   for (let tooth = 0; tooth < teeth; tooth += 1) {
-    const centerS = phase + tooth * pitch;
+    const centerS = phase + travelMm + tooth * pitch;
     for (const sample of profile) {
       const frame = frameAt(segments, total, centerS + sample.u);
       innerRaw.push(place(frame, standard.pldMm + sample.h - clearance));

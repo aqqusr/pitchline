@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CircleDot, RotateCcw } from "lucide-react";
 import { Formula } from "@/components/calculator/formula-block";
+import { MotionBar, spinRpm } from "@/components/calculator/motion-bar";
 import { GearExportBar, downloadGearDxf, useGearExport, type GearFile } from "@/components/calculator/gear-export";
 import { SpeedReadout } from "@/components/calculator/results-panel";
 import { StudioTools, type StudioTool } from "@/components/calculator/studio-tools";
@@ -146,6 +147,7 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
   const [member, setMember] = useState("a");
   const [rpm, setRpm] = useState("");
   const [wireframe, setWireframe] = useState(false);
+  const [playing, setPlaying] = useState(true);
   const [showPitch, setShowPitch] = useState(true);
   const [resetNonce, setResetNonce] = useState(0);
   const exporter = useGearExport();
@@ -238,12 +240,13 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
     };
     const half = center / 2;
     return [
-      { mesh: placeMesh(build(spec.teeth, "right"), -half, 0), color: CREAM, pitchRadius: spec.pitchD / 2, x: -half },
+      { mesh: placeMesh(build(spec.teeth, "right"), -half, 0), color: CREAM, pitchRadius: spec.pitchD / 2, x: -half, ratio: 1 },
       {
         mesh: placeMesh(build(mateTeeth, "left"), half, -(Math.PI - Math.PI / mateTeeth)),
         color: BURGUNDY,
         pitchRadius: (mateTeeth * spec.transverse) / 2,
         x: half,
+        ratio: -spec.teeth / mateTeeth,
       },
     ];
   }, [spec, mateTeeth, center, boreId, clearanceMm]);
@@ -340,6 +343,7 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
           wireframe={wireframe}
           showPitch={showPitch}
           resetNonce={resetNonce}
+          spinRpm={spinRpm(rpm, playing)}
         />
         <div className="pointer-events-none absolute top-4 left-4 font-mono text-[13px] text-primary">
           Double helical · m{len(spec.moduleMm)} · {spec.teeth}/{mateTeeth}T · β{spec.helix.toFixed(0)}°
@@ -357,6 +361,7 @@ export function HerringboneStudio({ onTool }: { onTool: (tool: StudioTool) => vo
             <RotateCcw className="size-3.5" />
           </Button>
         </div>
+        <MotionBar rpm={rpm} ratio={mateTeeth / spec.teeth} playing={playing} onPlaying={setPlaying} />
         {exporter.busy ? (
           <div className="pointer-events-none absolute bottom-4 right-4 text-[13px] text-muted-foreground">Saving</div>
         ) : null}

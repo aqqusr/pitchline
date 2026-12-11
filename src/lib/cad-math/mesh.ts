@@ -208,6 +208,7 @@ export function buildBeltMesh(
   z0: number,
   width: number,
   quality: "preview" | "export",
+  travelMm = 0,
 ): MeshData {
   if (!(width > 0) || !Number.isFinite(centerMm)) return EMPTY_MESH;
   const loop = beltLoopProfile(
@@ -218,6 +219,7 @@ export function buildBeltMesh(
     teeth,
     quality,
     quality === "preview" ? 0.06 : 0,
+    travelMm,
   );
   if (!loop) return EMPTY_MESH;
   return extrudeSolid(loop.outer, loop.inner, z0, z0 + width);

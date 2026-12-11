@@ -1,9 +1,10 @@
 "use client";
 
 import { Grid, Line, OrbitControls } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { MotionClock, useMotionAngle } from "@/components/canvas/motion-clock";
 import { circlePoints } from "@/lib/cad-math/belt";
 import { externalToothProfile, internalToothProfile } from "@/lib/cad-math/generators";
 import { extrudeSolid } from "@/lib/cad-math/mesh";
@@ -18,6 +19,10 @@ export type SpurBody = {
   y: number;
   z: number;
   rotation: number;
+  /** Signed fraction of the input shaft angle. */
+  ratio: number;
+  /** Carrier fraction. Set on planets so they orbit the sun. */
+  orbitRatio?: number;
   color: string;
   bore: number;
   pressureDeg?: number;
@@ -33,6 +38,7 @@ export type RingBody = {
   outside: number;
   z: number;
   rotation: number;
+  ratio: number;
   color: string;
   pressureDeg?: number;
   tipRadiusMm?: number;
@@ -45,6 +51,7 @@ export type GearShaft = {
   y: number;
   z0: number;
   z1: number;
+  ratio: number;
 };
 
 function useGeometry(mesh: MeshData) {
@@ -115,8 +122,14 @@ function SpurGear({
 }) {
   const mesh = useMemo(() => spurMesh(part, face), [part, face]);
   const geometry = useGeometry(mesh);
+  const ref = useRef<THREE.Group>(null);
+  const clock = useMotionAngle();
+  useFrame(() => {
+    if (!ref.current || !clock) return;
+    ref.current.rotation.z = part.rotation + clock.current * part.ratio;
+  });
   return (
-    <group position={[part.x, part.y, part.z]} rotation={[0, 0, part.rotation]}>
+    <group ref={ref} position={[part.x, part.y, part.z]}>
       <mesh geometry={geometry}>
         <meshStandardMaterial
           color={part.color}
@@ -146,8 +159,14 @@ function RingGear({
 }) {
   const mesh = useMemo(() => ringMesh(part, face), [part, face]);
   const geometry = useGeometry(mesh);
+  const ref = useRef<THREE.Group>(null);
+  const clock = useMotionAngle();
+  useFrame(() => {
+    if (!ref.current || !clock) return;
+    ref.current.rotation.z = part.rotation + clock.current * part.ratio;
+  });
   return (
-    <group position={[0, 0, part.z]} rotation={[0, 0, part.rotation]}>
+    <group ref={ref} position={[0, 0, part.z]}>
       <mesh geometry={geometry}>
         <meshStandardMaterial
           color={part.color}
@@ -164,6 +183,33 @@ function RingGear({
   );
 }
 
+function ShaftMesh({ shaft }: { shaft: GearShaft }) {
+  const ref = useRef<THREE.Group>(null);
+  const clock = useMotionAngle();
+  useFrame(() => {
+    if (!ref.current || !clock) return;
+    ref.current.rotation.z = clock.current * shaft.ratio;
+  });
+  return (
+    <group ref={ref} position={[shaft.x, shaft.y, (shaft.z0 + shaft.z1) / 2]}>
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[1.5, 1.5, Math.max(0.6, shaft.z1 - shaft.z0), 16]} />
+        <meshStandardMaterial color="#8C8880" metalness={0.55} roughness={0.38} />
+      </mesh>
+    </group>
+  );
+}
+
+function OrbitGroup({ ratio, children }: { ratio: number; children: React.ReactNode }) {
+  const ref = useRef<THREE.Group>(null);
+  const clock = useMotionAngle();
+  useFrame(() => {
+    if (!ref.current || !clock) return;
+    ref.current.rotation.z = clock.current * ratio;
+  });
+  return <group ref={ref}>{children}</group>;
+}
+
 export function GearViewport({
   parts,
   shafts,
@@ -171,6 +217,7 @@ export function GearViewport({
   wireframe,
   showPitch,
   resetNonce,
+  spinRpm,
 }: {
   parts: GearPart[];
   shafts: GearShaft[];
@@ -178,6 +225,7 @@ export function GearViewport({
   wireframe: boolean;
   showPitch: boolean;
   resetNonce: number;
+  spinRpm: number;
 }) {
   const layout = useMemo(() => {
     const spurs = parts.filter((part): part is SpurBody => part.kind === "spur");
@@ -196,6 +244,8 @@ export function GearViewport({
   }, [parts]);
   const distance = Math.max(layout.reach * 2.35, 120);
   const focusZ = face / 2 + 0.2;
+  const planets = parts.filter((part): part is SpurBody => part.kind === "spur" && part.orbitRatio != null);
+  const rooted = parts.filter((part) => !(part.kind === "spur" && part.orbitRatio != null));
 
   return (
     <Canvas
@@ -226,25 +276,27 @@ export function GearViewport({
         infiniteGrid
       />
       <group rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.2, 0]}>
+        <MotionClock rpm={spinRpm}>
         <group position={[-layout.ox, -layout.oy, 0]}>
-        {parts.map((part, index) =>
+        {rooted.map((part, index) =>
           part.kind === "spur" ? (
             <SpurGear key={`spur-${index}`} part={part} face={face} wireframe={wireframe} showPitch={showPitch} />
           ) : (
             <RingGear key={`ring-${index}`} part={part} face={face} wireframe={wireframe} showPitch={showPitch} />
           ),
         )}
+        {planets.length > 0 ? (
+          <OrbitGroup ratio={planets[0].orbitRatio ?? 0}>
+            {planets.map((part, index) => (
+              <SpurGear key={`planet-${index}`} part={part} face={face} wireframe={wireframe} showPitch={showPitch} />
+            ))}
+          </OrbitGroup>
+        ) : null}
         {shafts.map((shaft, index) => (
-          <mesh
-            key={`shaft-${index}`}
-            position={[shaft.x, shaft.y, (shaft.z0 + shaft.z1) / 2]}
-            rotation={[Math.PI / 2, 0, 0]}
-          >
-            <cylinderGeometry args={[1.5, 1.5, Math.max(0.6, shaft.z1 - shaft.z0), 16]} />
-            <meshStandardMaterial color="#8C8880" metalness={0.55} roughness={0.38} />
-          </mesh>
+          <ShaftMesh key={`shaft-${index}`} shaft={shaft} />
         ))}
         </group>
+        </MotionClock>
       </group>
       <OrbitControls makeDefault enableDamping dampingFactor={0.08} target={[0, focusZ, 0]} />
     </Canvas>
@@ -257,19 +309,27 @@ export type SolidBody = {
   pitchRadius?: number;
   x?: number;
   y?: number;
+  /** Signed fraction of the input shaft angle. */
+  ratio?: number;
 };
 
 function SolidBodyMesh({ body, face, wireframe, showPitch }: { body: SolidBody; face: number; wireframe: boolean; showPitch: boolean }) {
   const geometry = useGeometry(body.mesh);
+  const ref = useRef<THREE.Group>(null);
+  const clock = useMotionAngle();
+  const x = body.x ?? 0;
+  const y = body.y ?? 0;
+  useFrame(() => {
+    if (!ref.current || !clock) return;
+    ref.current.rotation.z = clock.current * (body.ratio ?? 0);
+  });
   return (
-    <group>
-      <mesh geometry={geometry}>
+    <group ref={ref} position={[x, y, 0]}>
+      <mesh geometry={geometry} position={[-x, -y, 0]}>
         <meshStandardMaterial color={body.color} metalness={0.22} roughness={0.58} flatShading wireframe={wireframe} />
       </mesh>
       {showPitch && body.pitchRadius ? (
-        <group position={[body.x ?? 0, body.y ?? 0, 0]}>
-          <PitchCircle radius={body.pitchRadius} z={face / 2 + 0.35} color={body.color} />
-        </group>
+        <PitchCircle radius={body.pitchRadius} z={face / 2 + 0.35} color={body.color} />
       ) : null}
     </group>
   );
@@ -283,6 +343,7 @@ export function SolidViewport({
   wireframe,
   showPitch,
   resetNonce,
+  spinRpm,
 }: {
   mesh?: MeshData;
   bodies?: SolidBody[];
@@ -291,6 +352,7 @@ export function SolidViewport({
   wireframe: boolean;
   showPitch: boolean;
   resetNonce: number;
+  spinRpm: number;
 }) {
   const list = bodies ?? (mesh ? [{ mesh, color: "#C8BBA8", pitchRadius }] : []);
   const frame = useMemo(() => {
@@ -334,9 +396,11 @@ export function SolidViewport({
         infiniteGrid
       />
       <group rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.2, 0]}>
-        {list.map((body, index) => (
-          <SolidBodyMesh key={index} body={body} face={face} wireframe={wireframe} showPitch={showPitch} />
-        ))}
+        <MotionClock rpm={spinRpm}>
+          {list.map((body, index) => (
+            <SolidBodyMesh key={index} body={body} face={face} wireframe={wireframe} showPitch={showPitch} />
+          ))}
+        </MotionClock>
       </group>
       <OrbitControls makeDefault enableDamping dampingFactor={0.08} target={[0, focusZ, 0]} />
     </Canvas>
